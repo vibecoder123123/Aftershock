@@ -2540,6 +2540,7 @@ function shopTab(t) {
   $('tabnew').style.display = ev.fresh.length ? '' : 'none';
 }
 function evWin() {
+  clearRun();
   if (evOk()) { ev.won = true; evCheck(); } achieve('evwin');
   store.set('lifekills', lifeKills);
   G.mode = 'win'; unlock(); clearWorld(); $('wstats').innerHTML = endStats();
@@ -2561,7 +2562,7 @@ function openSR() { audio.init(); audio.ui(); showOnly('srs'); renderSR(); srLoa
 async function startSpeedrun(cat) {
   G.lastSR = cat; G.diff = 'normal'; G.oneHp = false;
   if (cat === 'frost') playEvent(); else newGame(false);
-  G.speedrun = cat; G.srT = 0; G.srBad = false; G.srTicket = null;
+  G.speedrun = cat; G.srT = 0; G.srBad = false; G.srTicket = null; clearRun();
   try { const r = await fetch('/api/speedrun', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'start', cat }) }); const j = await r.json(); if (r.ok && G.speedrun === cat) G.srTicket = j.ticket; } catch { /* offline: the run plays but cannot be saved */ }
 }
 async function srFinish(cat) {
@@ -2871,6 +2872,47 @@ function newGame(evRun = false) {
   buildArena(G.act); audio.setKey(G.act, 0); showOnly(null); $('hud').classList.add('on');
   G.mode = 'play'; lock(); startRoom();
 }
+/* ---------- resume a run after a reload ----------
+   A checkpoint is saved at the start of every room and whenever the upgrade screen opens, so closing or reloading the tab
+   brings you back to that point (Duo, speedruns and dev jumps are not saved). Dying, winning or quitting to the menu clears it. */
+const RUN_KEY = 'run', RUN_MAX_AGE = 12 * 3600e3;
+function runSaveable() { return !G.duo && !G.speedrun && !G.devRun && ['play', 'clear', 'upgrade'].includes(G.mode); }
+function saveRun(pick) {
+  if (!runSaveable()) return;
+  store.set(RUN_KEY, { v: 1, at: Date.now(), ev: G.event, act: G.act, room: G.room, endless: G.endless, oneHp: !!G.oneHp, diff: G.diff, list: G.list.slice(), golds: G.golds || 0,
+    hp: Math.max(1, Math.round(P.hp)), meter: P.meter, score: G.score, kills: G.kills, time: G.time, earned: G.earned, bestChain: G.bestChain, bestHit: G.bestHit, gunUsed: G.gunUsed, runMaxed: !!G.runMaxed,
+    pick: !!pick, bossReward: !!G.bossReward, freePicks: G.freePicks || 0, freeTotal: G.freeTotal || 0 });
+}
+function clearRun() { store.set(RUN_KEY, null); }
+function savedRun() { const sv = store.get(RUN_KEY, null); if (!sv || sv.v !== 1 || Date.now() - sv.at > RUN_MAX_AGE) return null; if (sv.ev === 2 && !ff2Open()) return null; return sv; }
+function runLabel(sv) {
+  const ch = sv.ev === 2 ? (sv.act - FF2) * 5 + sv.room + 1 : sv.ev ? (sv.act - MAIN) * 5 + sv.room + 1 : sv.act * 5 + sv.room + 1;
+  const where = sv.endless ? `Endless · wave ${sv.endless}` : `${sv.ev === 2 ? 'Frostfall II' : sv.ev ? 'Frostfall' : 'Main game'} · Chapter ${ch} · ${ACTS[sv.act] ? ACTS[sv.act].name : ''}`;
+  const mins = Math.max(1, Math.round((Date.now() - sv.at) / 60000));
+  return { where, extra: `${sv.oneHp ? '1 HP · ' : ''}${DIFF[sv.diff] ? DIFF[sv.diff].label[0] + DIFF[sv.diff].label.slice(1).toLowerCase() : ''} · ${sv.score.toLocaleString()} points · ${sv.list.length} upgrades · left ${mins < 60 ? mins + ' min' : Math.round(mins / 60) + ' h'} ago` };
+}
+function showResume() {
+  const sv = savedRun(), box = $('resumebox'); if (!sv || !box) { if (box) box.classList.remove('on'); return; }
+  const L = runLabel(sv); $('rswhere').textContent = L.where; $('rsextra').textContent = L.extra; box.classList.add('on');
+}
+function resumeRun() {
+  const sv = savedRun(); $('resumebox').classList.remove('on'); if (!sv) return;
+  setDiff(sv.diff in DIFF ? sv.diff : 'normal'); setMode(!!sv.oneHp);
+  newGame(sv.ev === 2 ? 2 : !!sv.ev); clearWorld();
+  // rebuild the build exactly: fresh stats, then every upgrade in the order it was taken
+  resetPlayer(); G.taken = {}; G.list = [];
+  for (const id of sv.list) { const u = UPGRADES.find(x => x.id === id) || FILLER.find(x => x.id === id); if (!u) continue; u.f(P.S, P); G.taken[id] = (G.taken[id] || 0) + 1; G.list.push(id); }
+  P.dashN = P.S.dashes; P.ammo = magOf(); P.hp = Math.min(P.S.maxHp, sv.hp); P.meter = Math.min(P.S.maxMeter, sv.meter);
+  Object.assign(G, { act: sv.act, room: sv.room, endless: sv.endless || 0, score: sv.score, kills: sv.kills, time: sv.time, earned: sv.earned, bestChain: sv.bestChain, bestHit: sv.bestHit, gunUsed: sv.gunUsed, runMaxed: sv.runMaxed, golds: sv.golds, freePicks: sv.freePicks, freeTotal: sv.freeTotal, bossReward: sv.bossReward });
+  buildArena(G.act); audio.setKey(G.act, 0); P.pos.set(0, 0, 18); P.vel.set(0, 0, 0); P.yaw = 0; P.pitch = 0;
+  // on a walled Part II route, put you back where that stretch begins, with the gates behind you already open
+  const W = G.walk, rm = sv.pick ? sv.room + 1 : sv.room;
+  if (W && W.big && rm > 0 && rm < 4) { walkStage(rm); W.gates.forEach(g => { if (g.go) { g.melt = 1; drawGate(g); } }); const nd = W.nodes[Math.min(rm + 1, W.nodes.length - 1)], nx = W.nodes[Math.min(rm + 2, W.nodes.length - 1)]; P.pos.set(nd.x, 0, nd.z); P.yaw = Math.atan2(-(nx.x - nd.x), -(nx.z - nd.z)); }
+  if (sv.pick) { G.mode = 'upgrade'; if (W) walkStage(Math.min(sv.room + 1, 4)); showUpgrades(); }
+  else if (sv.freePicks > 0) { startRoom(); G.freePicks = sv.freePicks; showUpgrades(); }
+  else { G.mode = 'play'; showOnly(null); lock(); startRoom(); }
+  banner('RUN RESUMED', runLabel(sv).where.toUpperCase());
+}
 function startRoom() {
   G.pulse = 0; G.clearT = 0; G.roomChill = false; G.roomHit = false; G.bossHit = false; G.bossShot = false;
   if (!G.endless && !G.event && chapter() >= 25) achieve('half');
@@ -2883,13 +2925,13 @@ function startRoom() {
     G.pulses.bossIdx = G.endless % 4 === 0 ? (G.act) : undefined;
     banner(`WAVE ${G.endless}`, 'ENDLESS');
     if (G.pulses.bossIdx !== undefined) { G.pulses = []; spawnBoss(G.act); }
-    roomLabel(); return;
+    roomLabel(); saveRun(); return;
   }
   if (G.walk) { walkStage(G.room); if (G.room === 0 && !G.endless) { P.pos.set(G.walk.start.x, P.pos.y, G.walk.start.z); P.yaw = Math.atan2(-(G.walk.nodes[1].x - G.walk.start.x), -(G.walk.nodes[1].z - G.walk.start.z)); } }
-  if (G.room >= 4) { G.pulses = []; spawnBoss(G.act); roomLabel(); return; }
+  if (G.room >= 4) { G.pulses = []; spawnBoss(G.act); roomLabel(); saveRun(); return; }
   G.pulses = isFF2() ? genFF2Room(chapter()) : G.event ? genEvRoom(chapter()) : (ROOMS[G.act] && ROOMS[G.act][G.room]) || genRoom(chapter());
   if (G.room === 0) { banner(ACTS[G.act].name, ACTS[G.act].tag); }
-  roomLabel();
+  roomLabel(); saveRun();
 }
 function roomLabel() { if (G.duo) { $('room').textContent = `DUO BOSS RUSH · BOSS ${Math.max(1, G.duo.bossI + 1)}/${DUO_BOSSES.length} · WITH ${(net.partner || 'PARTNER').toUpperCase()}`; return; } $('room').textContent = (G.oneHp ? '1 HP · ' : '') + (isFF2() ? 'FROSTFALL II · ' : G.event ? 'FROSTFALL · ' : '') + (G.endless ? `ENDLESS · WAVE ${G.endless}` : `${ACTS[G.act].tag} · CHAPTER ${chapter()}/${isFF2() ? FF2_CH : G.event ? EV_CH : CHAPTERS}${G.room >= 4 ? ' · BOSS' : ''}`); }
 function pulse() {
@@ -2918,7 +2960,7 @@ function showUpgrades() {
   const ch = []; const seen = new Set(); for (const u of pool) { if (seen.has(u.tag)) continue; seen.add(u.tag); ch.push(u); if (ch.length === 3) break; }
   for (const u of pool) if (ch.length < 3 && !ch.includes(u)) ch.push(u);
   if (ch.length < 3) ch.push(...FILLER.filter(u => !ch.includes(u)).slice(0, 3 - ch.length));
-  G.choices = ch;
+  G.choices = ch; saveRun(!G.freePicks);
   $('up').classList.toggle('bossup', bossPick);
   $('uptitle').textContent = G.freePicks ? `HEAD START · ${(G.freeTotal || 2) + 1 - G.freePicks} / ${G.freeTotal || 2}` : bossPick ? 'BOSS REWARD' : 'TAKE ONE';
   $('cards').innerHTML = ch.map((u, i) => `<button class="card${u.boss ? ' gold' : ''}" data-i="${i}"><i>${u.boss ? 'BOSS REWARD · ' : ''}${u.tag}</i><b>${u.name}</b><span>${u.d}</span><kbd>${i + 1}</kbd></button>`).join('');
@@ -2956,13 +2998,14 @@ function die() {
     P.down = true; P.hp = 0; if (holding) releaseHold(); strikes = []; fx.drawStrikes(strikes, 0); P.vel.set(0, 0, 0);
     audio.shatter(10); crackV = .7; shatterV = .6; banner('YOU ARE DOWN', `${(net.partner || 'YOUR PARTNER').toUpperCase()} CAN STILL WIN`); return;
   }
-  store.set('lifekills', lifeKills);
+  store.set('lifekills', lifeKills); if (!G.duo) clearRun();
   if (G.speedrun) { G.speedrun = null; $('srt').classList.remove('on'); }
   G.mode = 'dead'; holding = false; strikes = []; $('app').classList.remove('holding'); audio.hold(false); audio.stopMusic(); audio.shatter(10);
   const c = camera.position.clone(); fx.airCrack(v1.copy(aimDir(v2)).multiplyScalar(5).add(c), 14, 12, .05, 2.2);
   crackV = .9; shatterV = .8; G.deathT = 1.3;
 }
 function win() {
+  clearRun();
   achieve('win'); if (G.diff === 'hard') achieve('hard'); if (G.oneHp) achieve('onewin');
   store.set('lifekills', lifeKills);
   G.mode = 'win'; unlock(); clearWorld(); $('wstats').innerHTML = endStats();
@@ -2984,7 +3027,7 @@ function resume(fromNet) {
   G.pendingMove = null;
 }
 function menuBest() { const k = G.oneHp ? 'best1hp' : 'best', b = store.get(k, 0); $('best').textContent = b ? `${G.oneHp ? '1 HP ' : ''}BEST ${b.toLocaleString()}` : ''; }
-function toMenu() { if (G.duo || net.role) { G.duo = null; netClose(); duoAvatar(false); $('pbar').style.display = 'none'; $('again').textContent = 'TRY AGAIN'; } unlock(); clearWorld(); audio.stopMusic(); $('hud').classList.remove('on'); G.mode = 'menu'; G.event = false; G.speedrun = null; post.uDark.value = 0; post.uWhite.value = 0; ff2.drop = null; ff2.port = null; G.lim = ARENA; G.tilt = 0; setDiff(store.get('diff', 'normal')); setMode(!!store.get('onehp', false)); showOnly('menu'); menuBest(); buildArena(0); }
+function toMenu() { if (['play', 'clear', 'upgrade', 'pause'].includes(G.mode) && !G.duo) clearRun(); if (G.duo || net.role) { G.duo = null; netClose(); duoAvatar(false); $('pbar').style.display = 'none'; $('again').textContent = 'TRY AGAIN'; } unlock(); clearWorld(); audio.stopMusic(); $('hud').classList.remove('on'); G.mode = 'menu'; G.event = false; G.speedrun = null; post.uDark.value = 0; post.uWhite.value = 0; ff2.drop = null; ff2.port = null; G.lim = ARENA; G.tilt = 0; setDiff(store.get('diff', 'normal')); setMode(!!store.get('onehp', false)); showOnly('menu'); menuBest(); buildArena(0); }
 function menuArena(a) { if (G.arenaA !== a) buildArena(a); }
 function openEvent() { audio.init(); audio.ui(); renderEvent2(); showOnly('evs'); menuArena(MAIN + Math.floor(G.t / 20) % 5); }
 
@@ -5017,6 +5060,7 @@ function playEvent2() {
   newGame(2); if (!G.runMaxed) { G.freePicks = 3; G.freeTotal = 3; showUpgrades(); }
 }
 function ev2Win() {
+  clearRun();
   if (evOk()) { ev2.won = true; ev2Check(); }
   store.set('lifekills', lifeKills); post.uDark.value = 0;
   G.mode = 'win'; unlock(); clearWorld(); $('wstats').innerHTML = endStats();
@@ -5796,9 +5840,10 @@ sens.oninput = () => { G.sens = +sens.value; store.set('sens', G.sens); };
 vol.oninput = () => { audio.setVolume(+vol.value); store.set('vol', +vol.value); };
 
 buildArena(0); menuBest(); renderBinds(); applyColours(); applySkins(); showOnly('menu');
+$('rsgo').onclick = resumeRun; $('rsno').onclick = () => { clearRun(); $('resumebox').classList.remove('on'); }; if (!TEST) showResume();
 if (WEB_OK) { const wb = $('webset'); wb.style.display = ''; wb.textContent = `WEBSLINGER · ${WEB ? 'ON' : 'OFF'}`; wb.classList.toggle('sel', WEB); wb.onclick = () => { audio.ui(); store.set('webOn', !WEB); location.reload(); }; }
 if (WEB) { $('webl').style.display = ''; $('webl').textContent = `${keyName(binds.swing[0] || '')} SWING · ${keyName(binds.web[0] || '')} WEB`; }
 requestAnimationFrame(frame);
 
 // Used by the automated play-through
-if (TEST) window.__AS = { THREE, renderer, scene, camera, post, render() { composer.render(.016); return $('c').toDataURL('image/jpeg', .9); }, api: { UPGRADES, jumpTo, heavyLanding, achieve, ACH, attackName, lowerQ: () => view.lowerQuality(), shockwave, slamFx, earn, buy, chapter, laserHit, startMove, orbs, orb, HARD, nova, fx, crescents, spawn, addTrauma, buildArena, advance, spawnBoss, roomClear, damage, hurt, ev, evCheck, renderEvent, openEvent, shopTab, applySkins, inv, frostG, jumpTo2: c => jumpTo(c, true), jumpTo3: c => jumpTo(c, 2), playEvent, net, remote, duoHost, duoJoin, duoBegin, DUO_BOSSES, get duo() { return G.duo; }, startSpeedrun, openSR, navPoint, ff2Move, lightPylon, caveIn, openPortal, playEvent2, ev2, ff2, get FF2() { return FF2; }, ev2Check, renderEvent2, openCase, renderShop, MELEE, RANGED, CASES, curM, curR, magOf, burning }, G, P, enemies, get strikes() { return strikes; }, get snap() { return snap; }, get holding() { return holding; }, step, keys, setMouse(l, r) { keys.Mouse0 = l; keys.Mouse2 = r; }, pick, newGame };
+if (TEST) window.__AS = { saveRun, savedRun, resumeRun, showResume, THREE, renderer, scene, camera, post, render() { composer.render(.016); return $('c').toDataURL('image/jpeg', .9); }, api: { UPGRADES, jumpTo, heavyLanding, achieve, ACH, attackName, lowerQ: () => view.lowerQuality(), shockwave, slamFx, earn, buy, chapter, laserHit, startMove, orbs, orb, HARD, nova, fx, crescents, spawn, addTrauma, buildArena, advance, spawnBoss, roomClear, damage, hurt, ev, evCheck, renderEvent, openEvent, shopTab, applySkins, inv, frostG, jumpTo2: c => jumpTo(c, true), jumpTo3: c => jumpTo(c, 2), playEvent, net, remote, duoHost, duoJoin, duoBegin, DUO_BOSSES, get duo() { return G.duo; }, startSpeedrun, openSR, navPoint, ff2Move, lightPylon, caveIn, openPortal, playEvent2, ev2, ff2, get FF2() { return FF2; }, ev2Check, renderEvent2, openCase, renderShop, MELEE, RANGED, CASES, curM, curR, magOf, burning }, G, P, enemies, get strikes() { return strikes; }, get snap() { return snap; }, get holding() { return holding; }, step, keys, setMouse(l, r) { keys.Mouse0 = l; keys.Mouse2 = r; }, pick, newGame };

@@ -25,6 +25,7 @@ AFTERSHOCK is a Three.js PvE browser game played by the owner's friends. Owner's
 - **Cases** (`CASES`, `openCase`): Weapon Case 150 shards, Colour Case 100; CS2-style spinning strip. Rarities r/e/l/m (MYTHIC). Duplicate weapons go to `inv.spare` and can be sold in the Weapons tab (`SELL` r25/e55/l110, not full price). Owner opens free.
 - **Shop/colours** `COLOURS` (buyable, case-only `cs`, event `ev`), animated colours via `colOf`/`caseCol`, `ANIM`.
 - **Achievements** `ACH`.
+- **Resume after reload**: `saveRun()` checkpoints the run to `store('run')` at every room start and when the upgrade screen opens (not Duo, speedrun or dev jumps); on load `showResume()` pops up RESUME RUN / ABANDON (`#resumebox`), `resumeRun()` rebuilds the build by replaying `G.list`. Death, wins, speedrun start and quitting to menu clear it. Test: `tests/resume.cjs`.
 - **Webslinger**: V = web swing, F = web shot. Only for the `Lucas` account and the owner (`WEB_OK`), toggle in Controls (`store webOn`).
 - **Frostfall Part I** (`G.event === true`, acts MAIN..MAIN+4 = 10-14): `EV_BOSSES` (Rime Herald, Hailstorm, Frozen Choir, Avalanche, The Thaw), quests `EV_DEF` (journey / FLASH FREEZE time limits `EV_TIME` / avalanche), rewards `EV_ITEM`. Avalanche was nerfed and The Thaw buffed so the final boss is the hardest.
 - **Event hunt**: when ≤3 enemies are left for 1.5 s (even with waves still queued), `G.hunt` makes them come to you (mimics wake, lanterns close in) and `#hunt` arrows point at them.

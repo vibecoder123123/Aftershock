@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="as-ver" content="2.6">
+<meta name="as-ver" content="2.7">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AFTERSHOCK</title>
 <style>
@@ -71,6 +71,7 @@ h1{font-size:clamp(46px,10.5vw,132px);font-weight:200;letter-spacing:.2em;margin
 h2{font-size:clamp(30px,5.4vw,58px);font-weight:300;letter-spacing:.2em;margin-right:-.2em}
 .tag{color:var(--ice);margin:16px 0 40px;font-size:clamp(14px,1.7vw,17px)}
 button{font:inherit;color:#fff;background:none;border:0;cursor:pointer}
+#resumebox{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;padding:16px;background:rgba(2,4,10,.62);backdrop-filter:blur(3px)}#resumebox.on{display:flex}#resumebox .rsc{width:min(440px,100%);padding:22px 22px 18px;border:1px solid rgba(160,210,255,.35);border-left:3px solid var(--ice);background:rgba(6,10,20,.94);text-align:left;animation:rsIn .25s ease-out}#resumebox small{letter-spacing:.2em;font-size:11px;color:var(--ice)}#resumebox b{display:block;font-size:22px;margin:6px 0 10px}#resumebox p{margin:4px 0;font-size:15px}#resumebox .rsx{opacity:.65;font-size:13px}#resumebox .row{margin-top:16px;justify-content:flex-start;gap:10px;flex-wrap:wrap}#resumebox .btn{margin:0}@keyframes rsIn{from{opacity:0;transform:translateY(8px)}}
 .btn{min-width:250px;padding:14px 28px;margin:5px;border:1px solid rgba(255,255,255,.28);font-size:13px;letter-spacing:.3em;font-weight:600;transition:.13s}
 .btn:hover,.btn:focus-visible{background:#fff;color:#000;outline:0}
 .btn.main{background:#fff;color:#000}.btn.main:hover{background:var(--ice)}
@@ -362,6 +363,7 @@ input[type=range]{accent-color:#bfeaff;width:200px}
   <div id="bl"><div id="pbar" style="display:none"><small id="pname"></small><div id="pw" class="bar"><i id="pf"></i></div></div><div id="hpw" class="bar"><i id="hpl"></i><i id="hpf"></i></div><div id="mw" class="bar"><i id="mf"></i></div><div id="pips"><u id="p0"></u><u id="p1"></u><u id="p2"></u><u id="p3" style="display:none"></u></div><div class="lab" id="ql">HOLD · Q</div><div id="chillt">CHILLED · SLOWED</div></div>
   <div id="br"><div id="ammo"></div><div class="lab" id="wlab">SCATTERGUN</div><div class="lab" id="webl" style="display:none;color:#e8eef6"></div><div id="dash"><u id="d0"></u><u id="d1"></u><u id="d2"></u></div><div class="lab">DASH</div></div>
 </div>
+<div id="resumebox"><div class="rsc"><small>UNFINISHED RUN</small><b>Continue where you left off?</b><p id="rswhere"></p><p id="rsextra" class="rsx"></p><div class="row"><button id="rsgo" class="btn main">RESUME RUN</button><button id="rsno" class="btn">ABANDON</button></div></div></div>
 <div id="menu" class="screen">
   <h1>AFTERSHOCK</h1>
   <p class="tag">Every hit lands when you say so.</p>
@@ -382,7 +384,7 @@ input[type=range]{accent-color:#bfeaff;width:200px}
   <button id="logout" class="opt" style="margin-top:6px">SIGN OUT</button>
   <div id="anns" style="display:none"></div>
   <div id="best"></div>
-  <div id="ver">v2.6</div>
+  <div id="ver">v2.7</div>
 </div>
 <div id="how" class="screen dim">
   <h2>HOW TO PLAY</h2>
