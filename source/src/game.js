@@ -639,7 +639,7 @@ const RANGED = {
   chakram: { name: 'Chakram', r: 'e', bars: [4, 3, 4], kind: 'RETURNING BLADE', desc: 'Throw a spinning ring that cuts through everything on the way out and again on the way back. Two in hand; catch them to throw again.' },
   grenade: { name: 'Grenade Launcher', r: 'e', bars: [5, 2, 3], kind: 'EXPLOSIVE ARC', desc: 'Lobs grenades that burst on impact and hit everything nearby. Great on groups, slow to reload. Aim a little high for distance.' },
   arc: { name: 'Arc Caster', r: 'r', bars: [3, 4, 3], kind: 'CHAIN LIGHTNING', desc: 'Zaps the enemy nearest your aim, then jumps to three more close by. Weaker on one target, deadly on crowds.' },
-  railbow: { name: 'Railbow', r: 'l', bars: [5, 1, 5], kind: 'CHARGE SHOT', desc: 'Hold to charge, let go to fire a bolt that pierces every enemy in a line. A full charge breaks shields.' },
+  railbow: { name: 'Railbow', r: 'l', bars: [5, 1, 5], kind: 'DETONATING BOLT', desc: 'Hold to charge, let go to fire a bolt that pierces every enemy in a line. Its head sticks in the first enemy and detonates a moment later. A full charge breaks shields and makes a bigger blast.' },
 };
 const curM = () => (MELEE[inv.eq.mw] && owned('mw', inv.eq.mw) ? inv.eq.mw : 'katana');
 const curR = () => (RANGED[inv.eq.rw] && owned('rw', inv.eq.rw) ? inv.eq.rw : 'scatter');
@@ -978,7 +978,8 @@ function damage(e, amt, opt = {}) {
   e.hp -= amt; e.flash = 1; e.bodies.forEach(m => { m.material = flashMat; }); e.flashT = .05;
   if (!e.boss && e.hp < e.maxHp * .7) e.stun = Math.max(e.stun, .08);
   const c = center(e, new THREE.Vector3());
-  number(c, Math.round(amt), amt >= 120);
+  if (opt.tick) { e.numAcc = (e.numAcc || 0) + amt; if (G.t - (e.numT || -9) > .35 || e.hp <= 0) { number(c, Math.round(e.numAcc), e.numAcc >= 120); e.numAcc = 0; e.numT = G.t; } }
+  else number(c, Math.round(amt), amt >= 120);
   if (amt > G.bestHit) G.bestHit = Math.round(amt);
   if (!opt.remote) { addStyle(opt.strike ? 1.4 : 2.6); G.score += Math.round(amt * mult()); }
   $('xh').classList.remove('hit'); void $('xh').offsetWidth; $('xh').classList.add('hit');
@@ -1393,7 +1394,7 @@ function flameTick(real, down) {
     if (e.boss === undefined && rayHit(eye, center(e, new THREE.Vector3()).sub(eye).normalize(), d + 3).e !== e) continue; // behind a pillar or another enemy
     const c = center(e, new THREE.Vector3());
     if (holding) { if (!(e.fStore > G.t - .35)) { e.fStore = G.t; addStrike(e, c, dmg * 3, 'shot'); } continue; }
-    if (damage(e, dmg, { gun: true, dir: flat, fire: true })) { e.burn = 2.5; e.burnD = S.pellet * (e.boss !== undefined ? .12 : .25) * (S.pellets / 8); burning.add(e); if (Math.random() < .4) fx.spark(c, 2, FIREC, 5, .1, -4, .5); }
+    if (damage(e, dmg, { gun: true, dir: flat, fire: true, tick: true })) { e.burn = 2.5; e.burnD = S.pellet * (e.boss !== undefined ? .12 : .25) * (S.pellets / 8); burning.add(e); if (Math.random() < .4) fx.spark(c, 2, FIREC, 5, .1, -4, .5); }
   }
   for (const o of orbs) {
     if (!o.a || o.friend || o.hard) continue;
@@ -1406,7 +1407,7 @@ function updateBurn(dt) {
     if (e.dead || !(e.burn > 0)) { burning.delete(e); continue; }
     e.burn -= dt; e.burnT = (e.burnT || 0) - dt;
     if (Math.random() < dt * 14) fx.jet(v1.set(e.p.x + rnd(-e.r, e.r) * .6, e.p.y + e.cy + rnd(-.6, .6), e.p.z + rnd(-e.r, e.r) * .6), 1, UPV, .6, FIREC, 2.5, .2, .5, 3, -3);
-    if (e.burnT <= 0) { e.burnT = .25; damage(e, e.burnD, { gun: true, fire: true }); }
+    if (e.burnT <= 0) { e.burnT = .25; damage(e, e.burnD, { gun: true, fire: true, tick: true }); }
   }
 }
 // Railbow: hold to charge, let go to fire a bolt that pierces every enemy in a line
@@ -1432,6 +1433,33 @@ function fireRail(k) {
     const c = center(e, new THREE.Vector3());
     if (holding) { addStrike(e, c.addScaledVector(dir, -e.r), dmg * .6, 'shot'); continue; }
     if (damage(e, dmg, { dir, gun: true, ignoreShield: full })) { fx.streak(c, 10, dir, .3, RAILC, 30, .2); fx.spark(c, 8, RAILC, 9, .08); audio.hit(1); if (e.boss === undefined) e.kb.addScaledVector(dir, 3 + k * 8); hitstop = Math.max(hitstop, .02 + k * .04); }
+  }
+  // the bolt's head stays behind (stuck in the first enemy it hit, or where it landed) and detonates a moment later
+  const first = [...skip].find(e => !e.dead), at = first ? center(first, new THREE.Vector3()).addScaledVector(dir, -first.r * .6) : end.clone();
+  railCharge(at, first, k, dmg * (.45 + .4 * k));
+}
+const RCHARGE = [], rcGeo = new THREE.OctahedronGeometry(1);
+function railCharge(at, e, k, dmg) {
+  const lan = skinOn('lan'), col = lan ? LAMPC : RAILC, m = new THREE.Mesh(rcGeo, new THREE.MeshBasicMaterial({ color: col.clone() })); m.scale.set(.12, .22, .12).multiplyScalar(1 + k * .6); m.position.copy(at); scene.add(m);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(1, .04, 4, 24), new THREE.MeshBasicMaterial({ color: col.clone(), transparent: true, opacity: .7, blending: THREE.AdditiveBlending, depthWrite: false })); ring.position.copy(at); scene.add(ring);
+  RCHARGE.push({ m, ring, e, local: e ? at.clone().sub(e.p) : null, p: at.clone(), k, dmg, t: .65, T: .65, col, R: 3 + k * 3.5 });
+}
+function updateRailCharges(dt) {
+  for (let i = RCHARGE.length - 1; i >= 0; i--) {
+    const c = RCHARGE[i]; c.t -= dt;
+    if (c.e && !c.e.dead) c.p.copy(c.e.p).add(c.local);
+    const q = 1 - c.t / c.T, beep = Math.sin(q * q * 40) > 0; c.m.position.copy(c.p); c.m.rotation.y += dt * 12; c.m.material.color.copy(beep ? WHITE : c.col);
+    c.ring.position.copy(c.p); c.ring.quaternion.copy(camera.quaternion); c.ring.scale.setScalar(c.R * (1 - q) + .2); c.ring.material.opacity = .25 + q * .6;
+    if (c.t > 0) continue;
+    scene.remove(c.m); scene.remove(c.ring); c.ring.geometry.dispose(); RCHARGE.splice(i, 1);
+    // DETONATION: everything in the blast takes damage that falls off toward the edge, and gets thrown back
+    audio.nade(); addTrauma(.18 + c.k * .15); fx.ring(c.p, .2, c.R, .35, c.col); fx.ring(c.p, .1, c.R * .6, .25, WHITE); fx.spark(c.p, 24 + Math.round(c.k * 20), c.col, 12, .1, -6, .6); fx.burst(c.p, 8, c.col, 9, .12); fx.star(c.p, 3 + c.k * 3, c.col, .14);
+    for (const e of enemies) {
+      if (e.dead || e.spawn > 0 || e.under) continue; const ec = center(e, new THREE.Vector3()), d = ec.distanceTo(c.p) - e.r; if (d > c.R) continue;
+      const amt = c.dmg * (1 - Math.max(0, d) / c.R * .6), away = ec.clone().sub(c.p).setY(0).normalize();
+      if (holding) { addStrike(e, ec, amt * .6, 'shot'); continue; }
+      if (damage(e, amt, { dir: away, gun: true }) && e.boss === undefined) e.kb.addScaledVector(away, 6 + c.k * 8);
+    }
   }
 }
 /* ---------- Webslinger: V swings from pillars (or the sky), F fires a web that pins enemies ---------- */
@@ -1601,14 +1629,14 @@ function iceTick(real, down) {
     if (e.boss === undefined && rayHit(eye, center(e, new THREE.Vector3()).sub(eye).normalize(), d + 3).e !== e) continue;
     const c = center(e, new THREE.Vector3());
     if (holding) { if (!(e.fStore > G.t - .35)) { e.fStore = G.t; addStrike(e, c, dmg * 3, 'shot'); } continue; }
-    if (damage(e, dmg, { gun: true, dir: flat })) { e.frost = Math.min(1.2, (e.frost || 0) + (e.boss !== undefined ? .025 : .12)); frosted.add(e); if (e.frost >= 1 && !(e.frozenT > 0)) freezeEnemy(e); }
+    if (damage(e, dmg, { gun: true, dir: flat, tick: true })) { e.frost = Math.min(1.2, (e.frost || 0) + (e.boss !== undefined ? .025 : .12)); frosted.add(e); if (e.frost >= 1 && !(e.frozenT > 0)) freezeEnemy(e); }
   }
   for (const o of orbs) { if (!o.a || o.friend || o.hard) continue; const to = v3.copy(o.p).sub(eye), d = to.length(); if (d < 6.5 && to.normalize().dot(dir) > .78) { fx.spark(o.p, 6, ICE, 3, .08, 0, .4); o.a = false; if (o.nid && G.duo) net.send({ t: 'orbx', id: o.nid }); } }
 }
 function freezeEnemy(e) {
   e.frozenT = e.boss !== undefined ? .8 : 1.6; if (e.boss === undefined) e.stun = Math.max(e.stun, e.frozenT); e.frost = 0; audio.freeze();
   const m = new THREE.Mesh(new THREE.IcosahedronGeometry(e.r * 1.35, 0), statueMat); m.position.y = e.cy; m.scale.y = Math.max(1, e.cy / e.r * .8); e.o.add(m); e.iceShell = m;
-  center(e, v1); fx.spark(v1, 14, ICE, 4, .1, 0, .6); number(v1.setY(v1.y + 1.2), 'FROZEN', false, '#bfe6ff');
+  center(e, v1); fx.spark(v1, 14, ICE, 4, .1, 0, .6); if (!(G.t - (G.frzTxt || -9) < 1.2)) { G.frzTxt = G.t; number(v1.setY(v1.y + 1.2), 'FROZEN', false, '#bfe6ff'); }
 }
 function updateFrost(dt) {
   for (const e of frosted) {
@@ -1636,7 +1664,7 @@ function updateChaks(dt) {
     for (const e of enemies) {
       if (e.dead || e.spawn > 0 || e.under || c.hit.has(e)) continue;
       const cc = center(e, v2); if (cc.distanceTo(p) > e.r + .8) continue; c.hit.add(e);
-      if (holding || c.held) addStrike(e, cc.clone(), dmg * .6, 'shot'); else if (damage(e, dmg, { gun: true, dir: c.v.clone().normalize() })) { fx.spark(cc, 8, ICE, 7, .08, 0, .3); audio.cut(); }
+      if (holding) addStrike(e, cc.clone(), dmg * .6, 'shot'); else if (damage(e, dmg, { gun: true, dir: c.v.clone().normalize() })) { fx.spark(cc, 8, ICE, 7, .08, 0, .3); audio.cut(); }
     }
   }
 }
@@ -2384,7 +2412,7 @@ function updateTrail(dt) {
   }
   if (on) trailM.instanceMatrix.needsUpdate = true;
 }
-function clearTrail() { fbs.forEach((b, i) => { b.on = false; fbM.setMatrixAt(i, ZERO); }); fbM.instanceMatrix.needsUpdate = true; trail2.forEach((t, i) => { t.l = 0; trailM.setMatrixAt(i, ZERO); }); trailM.instanceMatrix.needsUpdate = true; bolts.forEach((b, i) => { b.on = false; boltM.setMatrixAt(i, ZERO); }); boltM.instanceMatrix.needsUpdate = true; }
+function clearTrail() { RCHARGE.forEach(c => { scene.remove(c.m); scene.remove(c.ring); }); RCHARGE.length = 0; fbs.forEach((b, i) => { b.on = false; fbM.setMatrixAt(i, ZERO); }); fbM.instanceMatrix.needsUpdate = true; trail2.forEach((t, i) => { t.l = 0; trailM.setMatrixAt(i, ZERO); }); trailM.instanceMatrix.needsUpdate = true; bolts.forEach((b, i) => { b.on = false; boltM.setMatrixAt(i, ZERO); }); boltM.instanceMatrix.needsUpdate = true; }
 const BOLT_N = 96, boltM = new THREE.InstancedMesh(new THREE.ConeGeometry(.045, .7, 5), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 2.1, 2.8), fog: false }), BOLT_N);
 boltM.frustumCulled = false; scene.add(boltM); const bolts = []; let boI = 0;
 for (let i = 0; i < BOLT_N; i++) { bolts.push({ a: new THREE.Vector3(), b: new THREE.Vector3(), t: 0, d: 1, on: false, hit: false }); boltM.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0)); }
@@ -3296,7 +3324,7 @@ function updateHUD(real) {
   if (G.duo) { $('pf').style.transform = `scaleX(${clamp(remote.hp / (remote.maxHp || 100), 0, 1)})`; $('pname').textContent = `${(net.partner || 'PARTNER').toUpperCase()}${remote.down ? ' · DOWN' : ''}`; }
   if (G.boss) hud.boss.style.transform = `scaleX(${Math.max(G.boss.hp, 0) / G.boss.maxHp})`;
   { const bt = $('btimer'), on = G.event && G.boss && (G.boss.ev !== undefined || G.boss.ev2 !== undefined); bt.style.display = on ? '' : 'none';
-    $('frz').classList.toggle('on', (G.frozenShow || 0) > 0 && G.frozenN > 0); if (G.frozenShow > 0) $('frz').textContent = `FROZEN ×${G.frozenN}`; else G.frozenN = 0;
+    G.frozenShow = isFF2() ? G.frozenShow : 0; $('frz').classList.toggle('on', (G.frozenShow || 0) > 0 && G.frozenN > 0); if (G.frozenShow > 0) $('frz').textContent = `FROZEN ×${G.frozenN}`; else G.frozenN = 0;
     if (on) { const t = G.time - (G.bossT0 || 0), goal = G.boss.ev2 !== undefined ? FF2_TIME[G.boss.ev2] : EV_TIME[G.boss.ev]; bt.textContent = `${Math.floor(t)}s · GOAL ${goal}s`; bt.classList.toggle('late', t > goal); } }
 }
 const ov = $('ov'), g2 = ov.getContext('2d');
@@ -3360,9 +3388,9 @@ function step(real) {
     for (let i = enemies.length - 1; i >= 0; i--) { const e = enemies[i]; if (e.dead) { if (e.boss !== undefined || !strikes.some(s => s.t === e)) enemies.splice(i, 1); continue; } updateEnemy(e, (e.ev !== undefined || e.ev2 !== undefined) && G.mode === 'play' ? Math.max(dtW, real * .33) : dtW); }
     strikes.forEach(s => { s.age += real; if (s.t && !s.t.dead) s.world.copy(s.t.p).add(s.local); });
     fx.drawStrikes(strikes, G.t);
-    updateSig(G.boss && (G.boss.ev !== undefined || G.boss.ev2 !== undefined) ? Math.max(dtW, real * .33) : dtW); if (isFF2()) { G.houndTok = (G.houndTok || 0) - dtW; G.frozenShow = (G.frozenShow || 0) - real; updateStatues(dtW); ff2ExitTick(real); } updateOrbs(dtW); updateWaves(dtW); updateCrescents(dtW); updateBurn(dtW); updateNades(dtW); updateFrost(dtW); updateChaks(dtW); updateWebs(dtW, real); updateHalves(dtW); updateTrail(dtW); updateBolts(dtW); updateFireballs(dtW);
+    updateSig(G.boss && (G.boss.ev !== undefined || G.boss.ev2 !== undefined) ? Math.max(dtW, real * .33) : dtW); if (isFF2()) { G.houndTok = (G.houndTok || 0) - dtW; G.frozenShow = (G.frozenShow || 0) - real; updateStatues(dtW); ff2ExitTick(real); } updateOrbs(dtW); updateWaves(dtW); updateCrescents(dtW); updateBurn(dtW); updateNades(dtW); updateFrost(dtW); updateChaks(holding ? real : dtW); updateWebs(dtW, real); updateHalves(dtW); updateTrail(dtW); updateBolts(dtW); updateFireballs(dtW); updateRailCharges(dtW);
     comboT -= real; if (comboT <= 0) { combo = 0; style = Math.max(0, style - real * 7); }
-    { const few = G.event && G.mode === 'play' && !G.boss && !G.waitExit && G.pulse >= G.pulses.length && aliveCount() > 0 && aliveCount() <= 3; G.huntT = few ? (G.huntT || 0) + real : 0; G.hunt = G.huntT > 1.5; }
+    { const few = G.event && G.mode === 'play' && !G.boss && !G.waitExit && aliveCount() > 0 && aliveCount() <= 3; G.huntT = few ? (G.huntT || 0) + real : 0; G.hunt = G.huntT > 1.5; }
     if (G.mode === 'play' && !snap && !holding && !G.duo && !G.waitExit) {
       if (aliveCount() === 0) {
         if (G.pulse < G.pulses.length) pulse();
@@ -3831,20 +3859,24 @@ const PAL = [
 ];
 function ff2World(k) {
   const RT = G.route, caps = routeCaps(RT), P2 = PAL[k];
-  const S = 480, SEG = k === 1 ? 200 : 240, EDGE = 1.1, geo = new THREE.PlaneGeometry(S, S, SEG, SEG); geo.rotateX(-Math.PI / 2);
+  const S = 480, SEG = k === 1 ? 150 : 170, EDGE = 1.1, geo = new THREE.PlaneGeometry(S, S, SEG, SEG); geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position, col = new Float32Array(pos.count * 3), E = new Float32Array(pos.count), c = new THREE.Color(), c2 = new THREE.Color();
   for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i), e = sdfCaps(caps, x, z) - EDGE; E[i] = e; pos.setY(i, terrainHeight(k, e, x, z)); }
   geo.computeVertexNormals(); const nrm = geo.attributes.normal;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i), y = pos.getY(i), e = E[i], up = nrm.getY(i);
-    if (e <= .3) { c.setHex(P2.floor[0]).lerp(c2.setHex(P2.floor[1]), fbm2(x * .2, z * .2, 3)); }
+    if (e <= .3 && k === 0) { // sea ice: dark clear ice with drifts of snow blown across it, thicker toward the banks
+      const sn = clamp(smooth01((fbm2(x * .07 + 3, z * .07, 3) - .58) * 5) + smooth01((e + 2) / 2) * .6, 0, 1);
+      c.setHex(0x0b2440).lerp(c2.setHex(0x1d4f7a), fbm2(x * .25, z * .25, 3)).lerp(c2.setHex(0xc2d2e4), sn * .9); }
+    else if (e <= .3) { c.setHex(P2.floor[0]).lerp(c2.setHex(P2.floor[1]), fbm2(x * .2, z * .2, 3)); }
     else if (k === 2 && y < -2) { c.setHex(P2.rock).lerp(c2.setHex(P2.top), smooth01(up * 1.4 - .4) * (y > -30 ? 1 : .6)); }
     else { const t = clamp(y / (k === 1 ? 18 : 14), 0, 1); c.setHex(P2.low).lerp(c2.setHex(P2.mid), t).lerp(c2.setHex(up > .75 ? P2.top : P2.rock), up > .75 ? smooth01((up - .75) * 4) * .85 : (1 - up) * .7); }
     col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: P2.rough, metalness: P2.metal, envMapIntensity: k === 1 ? .5 : 1.2 });
-  const ground = new THREE.Mesh(geo, mat); arena.add(ground);
+  const fgeo = geo.toNonIndexed(); fgeo.computeVertexNormals(); geo.dispose();
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: k === 0 ? .3 : P2.rough, metalness: P2.metal, envMapIntensity: k === 1 ? .5 : 1.2 });
+  const ground = new THREE.Mesh(fgeo, mat); arena.add(ground);
   G.terrain = (x, z) => terrainHeight(k, sdfCaps(caps, x, z) - EDGE, x, z);
   const inside = (x, z, m = 0) => sdfCaps(caps, x, z) < -m;
   // things to look at, placed on the terrain
@@ -4902,7 +4934,9 @@ const SK = {
   nDark: new THREE.MeshStandardMaterial({ color: 0x141828, metalness: 1, roughness: .18, envMapIntensity: 1.6 }),
   nVio: new THREE.MeshStandardMaterial({ color: 0x5a64a8, metalness: .8, roughness: .3, emissive: 0x0c0e24 }),
   nEdge: new THREE.MeshBasicMaterial({ color: new THREE.Color(.75, .82, 1.6) }), nStar: new THREE.MeshBasicMaterial({ color: STARC.clone() }),
-  gSteel: vSteel, gPale: new THREE.MeshStandardMaterial({ color: 0x9fbcd2, metalness: .8, roughness: .18, flatShading: true, emissive: 0x0a2034 }), gIce: iceShader(.55), gCry: iceShader(.8),
+  gGlow: new THREE.MeshBasicMaterial({ color: new THREE.Color(.42, .82, 1) }),
+  gSteel: vSteel, gPale: new THREE.MeshStandardMaterial({ color: 0x9fbcd2, metalness: .8, roughness: .18, flatShading: true, emissive: 0x0a2034 }), gIce: new THREE.MeshStandardMaterial({ color: 0x5aa6d8, metalness: .3, roughness: .06, flatShading: true, emissive: 0x0a2c48, transparent: true, opacity: .82, envMapIntensity: 2.2 }),
+  gCry: new THREE.MeshStandardMaterial({ color: 0x9fd6f6, metalness: .2, roughness: .05, flatShading: true, emissive: 0x12405e, transparent: true, opacity: .9, envMapIntensity: 2.4 }),
   lIron: new THREE.MeshStandardMaterial({ color: 0x1c1e24, metalness: 1, roughness: .32, flatShading: true }),
   lBrass: new THREE.MeshStandardMaterial({ color: 0x8a6430, metalness: 1, roughness: .28, flatShading: true, emissive: 0x1a0c00 }),
   lGlow: new THREE.MeshBasicMaterial({ color: LAMPC.clone().multiplyScalar(.6) }), lHot: new THREE.MeshBasicMaterial({ color: LAMPC.clone() }),
@@ -4944,7 +4978,7 @@ skinModel('mace', 'frostbite', maceG, bladeRoot, k => { // GLACIAL MORNINGSTAR: 
   k.cyl(.021, .024, .8, SK.fGrip, [0, .1, 0], 8); k.wrap(.024, -.28, -.02, 5, SK.fWrap);
   k.cyl(.034, .03, .04, SK.fSil, [0, .49, 0], 10); k.cyl(.03, .036, .03, SK.fSil, [0, -.3, 0], 10); k.cry(SK.fCry, [0, -.37, 0], [0, -1, 0], .06, .028);
   k.m(flat(new THREE.IcosahedronGeometry(.12, 1)), SK.fHead, [0, .66, 0]); k.m(GEO.octa, bladeGlow, [0, .66, 0], [0, 0, 0], [.045, .065, .045]);
-  k.ring(.124, .009, SK.fSil, [0, .66, 0]); k.ring(.124, .007, SK.fSil, [0, .66, 0], [0, 0, 0]);
+  k.cyl(.05, .03, .04, SK.fSil, [0, .54, 0], 8);
   const dirs = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [.7, .7, 0], [-.7, .7, 0], [0, .7, .7], [0, .7, -.7], [.7, -.5, .7], [-.7, -.5, -.7], [.7, -.5, -.7], [-.7, -.5, .7]];
   dirs.forEach(([x, y, z], i) => { const d = new THREE.Vector3(x, y, z).normalize(), L = i < 5 ? .085 : .06; k.cry(SK.fCry, [d.x * (.12 + L * .7), .66 + d.y * (.12 + L * .7), d.z * (.12 + L * .7)], [x, y, z], L, .022); });
 });
@@ -4959,7 +4993,7 @@ skinModel('mace', 'nightfall', maceG, bladeRoot, k => { // ECLIPSE: a black star
 // DAGGER
 skinModel('dagger', 'frostbite', daggerG, bladeRoot, k => { // ICICLE FANG: a jagged crystal blade, a silver claw guard, ice pommel
   k.m(crystalBlade(.64, .048, .016), SK.fIce); k.box(.003, .5, .004, bladeGlow, [0, .27, 0]);
-  for (const sd of [-1, 1]) { const c = k.plate(clawShape(.07, .9, .012), SK.fSil, .01, .003, [sd * .02, 0, 0], [0, 0, sd > 0 ? .2 : Math.PI - .2]); }
+  k.plate([[-.06, -.012], [.06, -.012], [.07, .006], [.03, .016], [0, .028], [-.03, .016], [-.07, .006]], SK.fSil, .022, .004); for (const sd of [-1, 1]) k.cry(SK.fCry, [sd * .075, .02, 0], [sd * .6, 1, 0], .03, .01);
   k.cyl(.017, .02, .15, SK.fGrip, [0, -.085, 0], 8); k.wrap(.02, -.16, -.015, 3, SK.fWrap, .004);
   k.cyl(.022, .018, .02, SK.fSil, [0, -.165, 0], 8); k.cry(SK.fCry, [0, -.2, 0], [0, -1, 0], .045, .02); k.cry(SK.fCry, [.015, -.19, 0], [1, -1, 0], .03, .012);
   k.cry(SK.fCry, [.03, .06, 0], [1, 2, 0], .05, .01); k.cry(SK.fCry, [-.03, .1, 0], [-1, 2, 0], .04, .009);
@@ -4969,7 +5003,7 @@ skinModel('dagger', 'nightfall', daggerG, bladeRoot, k => { // NEW MOON: a hooke
   const ep = []; for (let i = 0; i <= 10; i++) { const t = i / 10; ep.push([-.1 * t * t * (1 + t * .6) + .05 * (1 - t), .6 * t, 0]); } k.tube(ep, .0025, SK.nEdge);
   k.ring(.05, .008, SK.nMoon, [0, .01, 0], [0, 0, Math.PI * 1.15], 20, Math.PI * .7); k.star([0, .012, .012], .011);
   k.cyl(.017, .019, .15, SK.nDark, [0, -.085, 0], 8); [-.04, -.09, -.14].forEach(y => k.ring(.02, .003, SK.nVio, [0, y, 0]));
-  k.ring(.028, .006, SK.nMoon, [0, -.2, 0], [0, 0, 0], 16, Math.PI * 1.5); k.star([0, -.2, 0], .01);
+  k.cyl(.022, .016, .02, SK.nMoon, [0, -.17, 0], 8); k.star([0, -.2, 0], .014);
 }).userData.tip = [-.16, .6];
 // SPEAR
 skinModel('spear', 'frostbite', spearG, bladeRoot, k => { // FROSTLANCE: a long crystal head with ice barbs on a blue, silver-bound shaft
@@ -4994,7 +5028,7 @@ skinModel('greatsword', 'frostbite', gswordG, bladeRoot, k => { // FROSTBITE COL
   k.plate(out, SK.fIce, .004, .011); for (const z of [-.011, .011]) k.tube(out.map(([x, y]) => [x * 1.02, y, z]), .0024, SK.fSil, z, true);
   k.plate([[.01, .04], [.008, 1.5], [0, 1.64], [-.008, 1.5], [-.01, .04]], SK.fSil, .003, .002, [0, 0, .012]); k.box(.003, 1.45, .002, bladeGlow, [0, .78, .017]); k.box(.003, 1.45, .002, bladeGlow, [0, .78, -.017]);
   k.plate([[-.15, -.03], [.15, -.03], [.2, .02], [.08, .04], [0, .08], [-.08, .04], [-.2, .02]], SK.fSil, .035, .006);
-  for (const sd of [-1, 1]) { k.plate(clawShape(.16, .6, .022), SK.fSil, .016, .004, [sd * .16, .01, 0], [0, sd > 0 ? 0 : Math.PI, sd > 0 ? .3 : -.3]); k.cry(SK.fCry, [sd * .19, .08, 0], [sd * .5, 1, 0], .08, .016); }
+  for (const sd of [-1, 1]) { k.cry(SK.fCry, [sd * .2, .05, 0], [sd * .45, 1, 0], .07, .02, .014); k.cry(SK.fCry, [sd * .13, .06, 0], [sd * .15, 1, 0], .05, .013, .01); }
   k.m(new THREE.OctahedronGeometry(.025), bladeGlow, [0, .02, .03], [0, 0, 0], [1, 1.4, .5]); k.m(new THREE.OctahedronGeometry(.025), bladeGlow, [0, .02, -.03], [0, 0, 0], [1, 1.4, .5]);
   k.cyl(.023, .025, .42, SK.fGrip, [0, -.22, 0], 10); k.wrap(.026, -.42, -.02, 7, SK.fWrap);
   k.cyl(.03, .026, .03, SK.fSil, [0, -.44, 0], 10); k.m(flat(new THREE.IcosahedronGeometry(.045, 1)), SK.fHead, [0, -.49, 0]);
@@ -5011,12 +5045,12 @@ skinModel('greatsword', 'nightfall', gswordG, bladeRoot, k => { // STARFALL: a b
 });
 // CLAWS
 skinModel('claws', 'frostbite', clawG, bladeRoot, k => { // RIME TALONS: a frosted silver gauntlet with three icicle claws and crystal knuckles
-  k.box(.13, .2, .09, SK.fSil, [0, -.05, 0]); k.box(.12, .08, .095, SK.fGrip, [0, -.1, 0]); for (let i = 0; i < 4; i++) k.cry(SK.fCry, [-.045 + i * .03, -.02, .05], [0, .3, 1], .03, .01);
+  k.box(.12, .18, .08, SK.gSteel, [0, -.06, 0]); k.box(.13, .045, .09, SK.fSil, [0, .02, 0]); for (let i = 0; i < 3; i++) k.cry(SK.fCry, [(i - 1) * .042, .035, .045], [0, .5, 1], .025, .009);
   for (let i = 0; i < 3; i++) { const b = k.m(curvedBlade(.58, .022, .009, .05), SK.fIce, [(i - 1) * .042, .05, 0]); b.rotation.y = Math.PI / 2; k.cry(SK.fCry, [(i - 1) * .042, .06, .04], [0, .6, 1], .035, .014); }
   k.cry(SK.fCry, [.07, .0, 0], [1, .6, 0], .05, .015); k.cry(SK.fCry, [-.07, .0, 0], [-1, .6, 0], .05, .015);
 });
 skinModel('claws', 'nightfall', clawG, bladeRoot, k => { // ECLIPSE TALONS: a dark gauntlet with a moon on its back and three night-sky claws edged in starlight
-  k.box(.13, .2, .09, SK.nDark, [0, -.05, 0]); k.ring(.04, .007, SK.nMoon, [0, -.04, .048], [0, 0, Math.PI * 1.2], 18, Math.PI * 1.2); k.star([0, -.04, .05], .01);
+  k.box(.12, .18, .08, SK.nDark, [0, -.06, 0]); k.box(.13, .04, .088, SK.nMoon, [0, .02, 0]);
   for (let i = 0; i < 3; i++) { const x = (i - 1) * .042, b = k.m(curvedBlade(.6, .024, .009, .06), SK.nSky, [x, .05, 0]); b.rotation.y = Math.PI / 2; k.box(.003, .5, .004, SK.nEdge, [x, .3, .01]); k.star([x, .06, .05], .008); }
 });
 // WINDBURST
@@ -5055,14 +5089,14 @@ skinModel('scythe', 'nightfall', scytheG, bladeRoot, k => { // MOONREAPER: a hug
 /* ===== guns ===== (they point down -z, grip under the middle) */
 // RIFLE
 skinModel('rifle', 'glacier', rifleG, gunRoot, k => { // HOARFROST CARBINE: dark steel under a hex ice shroud with spinning frost coils, ice prongs, a crystal sight
-  k.box(.064, .085, .36, SK.gSteel, [0, 0, 0]); k.box(.066, .02, .3, SK.gPale, [0, .05, -.02]);
-  k.zcyl(.036, .04, .28, SK.gIce, [0, .005, -.29], 6); k.zcyl(.008, .008, .3, bladeGlow, [0, .005, -.29], 6); k.zcyl(.012, .012, .2, SK.gSteel, [0, .005, -.48], 8);
-  for (let i = 0; i < 3; i++) k.spin(k.ring(.046, .005, bladeGlow, [0, .005, -.19 - i * .09], [0, 0, 0], 6), i % 2 ? -2 : 2);
+  k.box(.064, .085, .36, SK.gSteel, [0, 0, 0]); for (let i = 0; i < 3; i++) k.cry(SK.gCry, [0, .05, -.1 + i * .07], [0, 1, .4], .03, .01, .02);
+  k.zcyl(.036, .04, .28, SK.gIce, [0, .005, -.29], 6); k.zcyl(.008, .008, .3, SK.gGlow, [0, .005, -.29], 6); k.zcyl(.012, .012, .2, SK.gSteel, [0, .005, -.48], 8);
+  for (let i = 0; i < 3; i++) k.spin(k.ring(.046, .005, SK.gGlow, [0, .005, -.19 - i * .09], [0, 0, 0], 6), i % 2 ? -2 : 2);
   for (let i = 0; i < 4; i++) { const a = i / 4 * 6.283 + .78; k.cry(SK.gCry, [Math.cos(a) * .028, .005 + Math.sin(a) * .028, -.6], [Math.cos(a) * .4, Math.sin(a) * .4, -1], .055, .009); }
-  k.cry(SK.gCry, [0, -.12, -.05], [0, -1, -.35], .09, .022, .03); k.box(.05, .15, .065, SK.gSteel, [0, -.1, .12], [-.3, 0, 0]);
+  k.box(.044, .13, .065, SK.gSteel, [0, -.1, -.05], [.28, 0, 0]); k.cry(SK.gCry, [0, -.17, -.07], [0, -1, -.3], .04, .018, .028); k.box(.05, .15, .065, SK.gSteel, [0, -.1, .12], [-.3, 0, 0]);
   k.box(.05, .08, .2, SK.gSteel, [0, -.01, .28]); k.cry(SK.gCry, [0, .05, .3], [0, .5, 1], .08, .01, .025);
-  k.m(flat(new THREE.IcosahedronGeometry(.026, 0)), SK.gIce, [0, .075, -.02]); k.m(new THREE.OctahedronGeometry(.012), bladeGlow, [0, .075, -.02]);
-  k.box(.004, .004, .3, bladeGlow, [.034, .015, -.03]); k.box(.004, .004, .3, bladeGlow, [-.034, .015, -.03]);
+  k.m(flat(new THREE.IcosahedronGeometry(.026, 0)), SK.gIce, [0, .075, -.02]); k.m(new THREE.OctahedronGeometry(.012), SK.gGlow, [0, .075, -.02]);
+  k.box(.004, .004, .3, SK.gGlow, [.034, .015, -.03]); k.box(.004, .004, .3, SK.gGlow, [-.034, .015, -.03]);
 });
 skinModel('rifle', 'lantern', rifleG, gunRoot, k => { // LAMPLIGHTER: a blackened hex barrel with brass bands and a glowing bell mouth, a caged flame for a sight
   k.zcyl(.042, .048, .36, SK.lIron, [0, 0, 0], 6); k.zcyl(.022, .028, .32, SK.lIron, [0, .005, -.32], 6);
@@ -5076,8 +5110,8 @@ skinModel('rifle', 'lantern', rifleG, gunRoot, k => { // LAMPLIGHTER: a blackene
 // FLAMETHROWER
 skinModel('flame', 'glacier', flameG, gunRoot, (k, g) => { // CRYOBURNER: two glowing ice tanks, a frosted nozzle with prongs, a blue pilot flame
   k.zcyl(.045, .05, .32, SK.gSteel, [0, 0, -.02], 8); k.zcyl(.032, .045, .1, SK.gIce, [0, 0, -.23], 6); k.zcyl(.022, .026, .14, SK.gPale, [0, 0, -.33], 6);
-  for (let i = 0; i < 3; i++) k.spin(k.ring(.055, .005, bladeGlow, [0, 0, -.08 - i * .06], [0, 0, 0], 6), i % 2 ? -1.6 : 1.6);
-  for (const sx of [-1, 1]) { k.zcyl(.034, .034, .24, SK.gIce, [sx * .055, -.075, .03], 6); k.zcyl(.012, .012, .22, bladeGlow, [sx * .055, -.075, .03], 6); k.ring(.036, .005, SK.gPale, [sx * .055, -.075, -.09], [0, 0, 0], 6); k.ring(.036, .005, SK.gPale, [sx * .055, -.075, .15], [0, 0, 0], 6); }
+  for (let i = 0; i < 3; i++) k.spin(k.ring(.055, .005, SK.gGlow, [0, 0, -.08 - i * .06], [0, 0, 0], 6), i % 2 ? -1.6 : 1.6);
+  for (const sx of [-1, 1]) { k.zcyl(.034, .034, .24, SK.gIce, [sx * .055, -.075, .03], 6); k.zcyl(.012, .012, .22, SK.gGlow, [sx * .055, -.075, .03], 6); k.ring(.036, .005, SK.gPale, [sx * .055, -.075, -.09], [0, 0, 0], 6); k.ring(.036, .005, SK.gPale, [sx * .055, -.075, .15], [0, 0, 0], 6); }
   for (let i = 0; i < 4; i++) { const a = i / 4 * 6.283 + .78; k.cry(SK.gCry, [Math.cos(a) * .03, Math.sin(a) * .03, -.41], [Math.cos(a) * .45, Math.sin(a) * .45, -1], .05, .009); }
   k.box(.05, .15, .065, SK.gSteel, [0, -.1, .14], [-.3, 0, 0]); k.cry(SK.gCry, [0, .06, .05], [0, .4, 1], .07, .01, .025);
   const pilot = new THREE.Group(); pilot.position.set(0, -.03, -.41); g.add(pilot); const pf = new THREE.Mesh(new THREE.OctahedronGeometry(.016), new THREE.MeshBasicMaterial({ color: new THREE.Color(.9, 2, 3) })); pf.scale.set(1, 1.8, 1); pilot.add(pf); g.userData.pilot = pilot;
@@ -5092,8 +5126,8 @@ skinModel('flame', 'lantern', flameG, gunRoot, (k, g) => { // HEARTHFIRE: a big 
 // GRENADE LAUNCHER
 skinModel('grenade', 'glacier', nadeG, gunRoot, (k, g) => { // AVALANCHE: a hex ice barrel, a crystal drum with glowing chambers, ice prongs at the mouth
   k.zcyl(.044, .044, .38, SK.gIce, [0, .02, -.16], 6); k.zcyl(.03, .03, .4, SK.gSteel, [0, .02, -.16], 8); k.zcyl(.052, .05, .03, SK.gPale, [0, .02, -.36], 6);
-  for (let i = 0; i < 2; i++) k.spin(k.ring(.054, .005, bladeGlow, [0, .02, -.1 - i * .12], [0, 0, 0], 6), i ? -1.5 : 1.5);
-  const drum = k.zcyl(.07, .07, .12, SK.gIce, [0, -.05, .02], 6); for (let i = 0; i < 6; i++) { const a = i / 6 * 6.283, h = new THREE.Mesh(new THREE.CylinderGeometry(.016, .016, .125, 6), bladeGlow); h.position.set(Math.cos(a) * .046, 0, Math.sin(a) * .046); drum.add(h); } g.userData.drum = drum;
+  for (let i = 0; i < 2; i++) k.spin(k.ring(.054, .005, SK.gGlow, [0, .02, -.1 - i * .12], [0, 0, 0], 6), i ? -1.5 : 1.5);
+  const drum = k.zcyl(.07, .07, .12, SK.gIce, [0, -.05, .02], 6); for (let i = 0; i < 6; i++) { const a = i / 6 * 6.283, h = new THREE.Mesh(new THREE.CylinderGeometry(.016, .016, .125, 6), SK.gGlow); h.position.set(Math.cos(a) * .046, 0, Math.sin(a) * .046); drum.add(h); } g.userData.drum = drum;
   for (let i = 0; i < 5; i++) { const a = i / 5 * 6.283; k.cry(SK.gCry, [Math.cos(a) * .045, .02 + Math.sin(a) * .045, -.39], [Math.cos(a) * .5, Math.sin(a) * .5, -1], .05, .01); }
   k.box(.05, .15, .065, SK.gSteel, [0, -.12, .15], [-.3, 0, 0]); k.box(.05, .08, .16, SK.gSteel, [0, -.02, .22]); k.cry(SK.gCry, [0, .085, -.28], [0, 1, 0], .04, .012);
 });
@@ -5104,9 +5138,9 @@ skinModel('grenade', 'lantern', nadeG, gunRoot, (k, g) => { // FIREWORKS: an iro
 });
 // ARC CASTER
 skinModel('arc', 'glacier', arcG, gunRoot, (k, g) => { // FROSTSPARK: ice coils spinning round a crystal rod, two great ice prongs at the front
-  k.box(.07, .09, .3, SK.gSteel, [0, 0, 0]); k.box(.072, .02, .26, SK.gPale, [0, .045, 0]);
-  k.zcyl(.014, .014, .36, SK.gIce, [0, .07, -.12], 6); k.zcyl(.006, .006, .36, bladeGlow, [0, .07, -.12], 6);
-  g.userData.coils = [0, 1, 2].map(i => { const c = k.ring(.036, .008, SK.gCry, [0, .07, -.04 - i * .08], [0, 0, 0], 6); k.ring(.03, .003, bladeGlow, [0, .07, -.04 - i * .08], [0, 0, 0], 12); return c; });
+  k.box(.07, .09, .3, SK.gSteel, [0, 0, 0]); 
+  k.zcyl(.014, .014, .36, SK.gIce, [0, .07, -.12], 6); k.zcyl(.006, .006, .36, SK.gGlow, [0, .07, -.12], 6);
+  g.userData.coils = [0, 1, 2].map(i => { const c = k.ring(.036, .008, SK.gCry, [0, .07, -.04 - i * .08], [0, 0, 0], 6); k.ring(.03, .003, SK.gGlow, [0, .07, -.04 - i * .08], [0, 0, 0], 12); return c; });
   for (const sx of [-1, 1]) k.cry(SK.gCry, [sx * .03, .07, -.33], [sx * .3, 0, -1], .08, .012);
   k.box(.05, .15, .065, SK.gSteel, [0, -.11, .12], [-.3, 0, 0]);
 });
@@ -5121,8 +5155,8 @@ skinModel('arc', 'lantern', arcG, gunRoot, (k, g) => { // EMBERCOIL: brass coils
 skinModel('ice', 'glacier', iceG, gunRoot, k => { // PERMAFROST: a big crystal tank with a living frost core, a snowflake nozzle of ice
   k.zcyl(.045, .05, .3, SK.gSteel, [0, 0, -.02], 8); k.zcyl(.026, .04, .12, SK.gIce, [0, 0, -.24], 6); k.zcyl(.02, .02, .1, SK.gPale, [0, 0, -.34], 6);
   for (let i = 0; i < 6; i++) { const a = i / 6 * 6.283; k.cry(SK.gCry, [Math.cos(a) * .035, Math.sin(a) * .035, -.4], [Math.cos(a), Math.sin(a), -.6], .045, .008); }
-  k.m(flat(new THREE.IcosahedronGeometry(.07, 0)), SK.gIce, [0, -.09, .02]); k.spin(k.m(new THREE.OctahedronGeometry(.03), bladeGlow, [0, -.09, .02], [0, 0, 0], [1, 1.4, 1]), 3);
-  for (let i = 0; i < 2; i++) k.spin(k.ring(.055, .005, bladeGlow, [0, 0, -.1 - i * .08], [0, 0, 0], 6), i ? -2 : 2);
+  k.m(flat(new THREE.IcosahedronGeometry(.07, 0)), SK.gIce, [0, -.09, .02]); k.spin(k.m(new THREE.OctahedronGeometry(.03), SK.gGlow, [0, -.09, .02], [0, 0, 0], [1, 1.4, 1]), 3);
+  for (let i = 0; i < 2; i++) k.spin(k.ring(.055, .005, SK.gGlow, [0, 0, -.1 - i * .08], [0, 0, 0], 6), i ? -2 : 2);
   k.box(.05, .15, .065, SK.gSteel, [0, -.1, .14], [-.3, 0, 0]); k.m(new THREE.OctahedronGeometry(1), new THREE.MeshBasicMaterial({ color: new THREE.Color(.8, 2, 3) }), [0, -.03, -.41], [0, 0, 0], [.014, .014, .014]);
 });
 skinModel('ice', 'lantern', iceG, gunRoot, k => { // COLDFIRE: an iron sprayer with twin blue-flame lanterns for tanks and a brass bell nozzle
@@ -5133,9 +5167,9 @@ skinModel('ice', 'lantern', iceG, gunRoot, k => { // COLDFIRE: an iron sprayer w
 });
 // CHAKRAM
 skinModel('chakram', 'glacier', chakG, gunRoot, k => { // SNOWFLAKE: a ring of ice with six crystal blades and frost branches, a glowing hex heart
-  k.ring(.1, .014, SK.gCry, [0, 0, 0], [0, 0, 0], 6); k.ring(.085, .004, bladeGlow, [0, 0, 0], [0, 0, 0], 24);
+  k.ring(.1, .014, SK.gCry, [0, 0, 0], [0, 0, 0], 6); k.ring(.085, .004, SK.gGlow, [0, 0, 0], [0, 0, 0], 24);
   for (let i = 0; i < 6; i++) { const a = i / 6 * 6.283, c = Math.cos(a), s = Math.sin(a); k.cry(SK.gCry, [c * .14, s * .14, 0], [c, s, 0], .05, .016, .008); k.cry(SK.gCry, [c * .07 + -s * .02, s * .07 + c * .02, 0], [c - s * .6, s + c * .6, 0], .025, .006, .004); k.box(.004, .075, .004, SK.gCry, [c * .05, s * .05, 0], [0, 0, a - Math.PI / 2]); }
-  k.m(new THREE.CylinderGeometry(.026, .026, .012, 6), SK.gIce, [0, 0, 0], [Math.PI / 2, 0, 0]); k.m(new THREE.OctahedronGeometry(.014), bladeGlow);
+  k.m(new THREE.CylinderGeometry(.026, .026, .012, 6), SK.gIce, [0, 0, 0], [Math.PI / 2, 0, 0]); k.m(new THREE.OctahedronGeometry(.014), SK.gGlow);
 });
 skinModel('chakram', 'lantern', chakG, gunRoot, k => { // SUNWHEEL: a brass ring with eight flame blades, iron spokes and an ember heart
   k.ring(.105, .014, SK.lBrass, [0, 0, 0], [0, 0, 0], 24); k.ring(.085, .004, SK.lGlow, [0, 0, 0], [0, 0, 0], 24);
@@ -5154,9 +5188,9 @@ function skinBow(k, g, body, limbM, glowM, tipM, boltM) {
 }
 skinModel('railbow', 'glacier', railG, gunRoot, (k, g) => { // ICICLE BOW: limbs of long ice crystals, an ice shard bolt, frost light down the rail
   k.box(.05, .06, .5, SK.gSteel, [0, -.01, -.05]); k.box(.05, .15, .065, SK.gSteel, [0, -.1, .14], [-.3, 0, 0]); k.box(.05, .09, .14, SK.gPale, [0, -.02, .26]);
-  k.box(.003, .003, .4, bladeGlow, [.014, .022, -.06]); k.box(.003, .003, .4, bladeGlow, [-.014, .022, -.06]); k.m(flat(new THREE.IcosahedronGeometry(.035, 0)), SK.gIce, [0, 0, -.3]);
-  skinBow(k, g, (piv, sx) => { const l = new THREE.Mesh(flat(new THREE.OctahedronGeometry(1)), SK.gCry); l.scale.set(.13, .02, .028); l.position.x = sx * .12; piv.add(l); const gl = new THREE.Mesh(new THREE.BoxGeometry(.18, .003, .006), bladeGlow); gl.position.set(sx * .12, .012, 0); piv.add(gl); const t = new THREE.Mesh(flat(new THREE.OctahedronGeometry(1)), SK.gCry); t.scale.set(.012, .04, .012); t.position.set(sx * .24, .02, 0); piv.add(t); },
-    SK.gCry, new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.6, 3) }), null, b => { const s = new THREE.Mesh(new THREE.OctahedronGeometry(1), bladeGlow); s.scale.set(.008, .2, .008); s.rotation.x = Math.PI / 2; s.position.z = -.05; b.add(s); });
+  k.box(.003, .003, .4, SK.gGlow, [.014, .022, -.06]); k.box(.003, .003, .4, SK.gGlow, [-.014, .022, -.06]); k.m(flat(new THREE.IcosahedronGeometry(.035, 0)), SK.gIce, [0, 0, -.3]);
+  skinBow(k, g, (piv, sx) => { const l = new THREE.Mesh(flat(new THREE.OctahedronGeometry(1)), SK.gCry); l.scale.set(.13, .02, .028); l.position.x = sx * .12; piv.add(l); const gl = new THREE.Mesh(new THREE.BoxGeometry(.18, .003, .006), SK.gGlow); gl.position.set(sx * .12, .012, 0); piv.add(gl); const t = new THREE.Mesh(flat(new THREE.OctahedronGeometry(1)), SK.gCry); t.scale.set(.012, .04, .012); t.position.set(sx * .24, .02, 0); piv.add(t); },
+    SK.gCry, new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.6, 3) }), null, b => { const s = new THREE.Mesh(new THREE.OctahedronGeometry(1), SK.gGlow); s.scale.set(.008, .2, .008); s.rotation.x = Math.PI / 2; s.position.z = -.05; b.add(s); });
 });
 skinModel('railbow', 'lantern', railG, gunRoot, (k, g) => { // FIREFLY BOW: brass limbs tipped with flames, an iron stock with a lantern, a burning bolt
   k.box(.05, .06, .5, SK.lIron, [0, -.01, -.05]); k.box(.05, .15, .065, SK.lIron, [0, -.1, .14], [-.3, 0, 0]); k.box(.05, .09, .14, SK.lIron, [0, -.02, .26]); k.box(.056, .1, .02, SK.lBrass, [0, -.02, .33]);
@@ -5324,6 +5358,26 @@ function landmarks(k, W, cave) {
     const lampM = new THREE.Mesh(GEO.ico, new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 2.6, 3) })); lampM.scale.setScalar(.9); lampM.position.y = 25.5; g.add(lampM);
     const beam = new THREE.Mesh(new THREE.ConeGeometry(5, 60, 16, 1, true), new THREE.MeshBasicMaterial({ color: new THREE.Color(.35, .45, .6), transparent: true, opacity: .16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
     beam.geometry.translate(0, -30, 0); beam.rotation.z = Math.PI / 2 - .08; const piv = new THREE.Group(); piv.position.y = 25.5; piv.add(beam); g.add(piv); piv.userData.spinY = .5; ff2.spinners = [piv];
+    // an abandoned camp where you start: a torn tent, a sled, crates, a dead fire, and lantern posts lighting the way out
+    const n0 = N[0], d0 = dirOf(0, 1), side = (r, off) => ({ x: n0.x + Math.sin(d0) * off + Math.cos(d0) * r, z: n0.z + Math.cos(d0) * off - Math.sin(d0) * r });
+    const canvas = new THREE.MeshStandardMaterial({ color: 0x8a6a4a, roughness: .9, flatShading: true, side: THREE.DoubleSide }), wood = new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: .85, flatShading: true });
+    { const p = side(5.5, -2), t = new THREE.Group(); t.position.set(p.x, 0, p.z); t.rotation.y = d0 + .6; arena.add(t);
+      const tent = new THREE.Mesh(new THREE.ConeGeometry(2.3, 2.6, 4, 1, true), canvas); tent.position.y = 1.3; tent.rotation.y = Math.PI / 4; t.add(tent);
+      const snowCap = new THREE.Mesh(new THREE.ConeGeometry(1.3, .9, 4), snowMat); snowCap.position.y = 2.25; snowCap.rotation.y = Math.PI / 4; t.add(snowCap);
+      for (const sx of [-1, 1]) { const pole = new THREE.Mesh(new THREE.CylinderGeometry(.05, .05, 3, 5), wood); pole.position.set(sx * .3, 1.4, 1.2); pole.rotation.z = sx * .15; t.add(pole); } }
+    { const p = side(-5.5, 1), sl = new THREE.Group(); sl.position.set(p.x, 0, p.z); sl.rotation.set(0, d0 - .4, .12); arena.add(sl);
+      for (const sx of [-1, 1]) { const run = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, 2.6), wood); run.position.set(sx * .45, .06, 0); sl.add(run); const tip = new THREE.Mesh(new THREE.TorusGeometry(.25, .04, 4, 8, Math.PI), wood); tip.position.set(sx * .45, .3, -1.3); tip.rotation.y = Math.PI / 2; sl.add(tip); }
+      const bed = new THREE.Mesh(new THREE.BoxGeometry(1.05, .1, 2.2), wood); bed.position.y = .32; sl.add(bed);
+      const load = new THREE.Mesh(new THREE.BoxGeometry(.8, .5, 1.2), canvas); load.position.y = .62; sl.add(load); const lsn = new THREE.Mesh(new THREE.BoxGeometry(.85, .12, 1.25), snowMat); lsn.position.y = .92; sl.add(lsn); }
+    for (const [r, off, s, ry] of [[4.2, 4.5, .7, .3], [5, 5.4, .5, 1.1], [4.4, 5.6, .45, .2]]) { const p = side(r, off), cr = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), wood); cr.position.set(p.x, s / 2, p.z); cr.rotation.y = ry; arena.add(cr); const cs = new THREE.Mesh(new THREE.BoxGeometry(s * 1.02, .08, s * 1.02), snowMat); cs.position.set(p.x, s + .04, p.z); cs.rotation.y = ry; arena.add(cs); }
+    { const p = side(.5, -3.5); for (let i = 0; i < 7; i++) { const a = i / 7 * 6.283, st2 = new THREE.Mesh(GEO.ico, stoneMat); st2.scale.set(.28, .18, .28); st2.position.set(p.x + Math.cos(a) * .7, .08, p.z + Math.sin(a) * .7); arena.add(st2); }
+      for (let i = 0; i < 3; i++) { const lg = new THREE.Mesh(new THREE.CylinderGeometry(.08, .08, 1, 5), wood); lg.rotation.set(Math.PI / 2, i * 1.05, 0); lg.position.set(p.x, .12, p.z); arena.add(lg); }
+      const ember = new THREE.Mesh(DISC_G, poolDisc(new THREE.Color(1.4, .5, .15), .5)); ember.rotation.x = -Math.PI / 2; ember.position.set(p.x, .03, p.z); ember.scale.setScalar(1.3); arena.add(ember); }
+    // lantern posts along both sides of the first two stretches, warm light against the blue
+    const post = (x, z) => { const g2 = new THREE.Group(); g2.position.set(x, 0, z); arena.add(g2); const pl = new THREE.Mesh(new THREE.CylinderGeometry(.07, .09, 2.6, 6), wood); pl.position.y = 1.3; g2.add(pl);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(.6, .06, .06), wood); arm.position.set(.25, 2.5, 0); g2.add(arm); const core = new THREE.Group(); core.position.set(.5, 2.12, 0); makeLantern(core, 7); g2.add(core); core.userData.f.material.color.copy(LAMPC);
+      const pool = new THREE.Mesh(DISC_G, poolDisc(new THREE.Color(1.3, .85, .4), .55)); pool.rotation.x = -Math.PI / 2; pool.position.set(.5, .025, 0); pool.scale.setScalar(2.6); g2.add(pool); g2.rotation.y = rnd(6.283); };
+    for (const [i, j] of [[0, 1], [1, 2]]) { const a2 = N[i], b2 = N[j], L2 = Math.hypot(b2.x - a2.x, b2.z - a2.z), ux = (b2.x - a2.x) / L2, uz = (b2.z - a2.z) / L2; for (let t2 = a2.r + 1; t2 < L2 - b2.r; t2 += 7) for (const sd of [-1, 1]) post(a2.x + ux * t2 - uz * sd * (FF2_CORR - .5), a2.z + uz * t2 + ux * sd * (FF2_CORR - .5)); }
     // the skeleton of something huge, frozen across the path
     const a = mid(2, 3), ang = dirOf(2, 3), sk = new THREE.Group(); sk.position.set(a.x, 0, a.z); sk.rotation.y = ang; arena.add(sk);
     const spine = new THREE.Mesh(new THREE.CylinderGeometry(.45, .3, 30, 7), boneMat); spine.rotation.x = Math.PI / 2; spine.position.y = 8.5; sk.add(spine);

@@ -12,7 +12,7 @@ const r=await p.evaluate((list)=>{const A=__AS,{G,P,enemies}=A,out={};const all=
   P.pos.set(0,0,0);P.yaw=0;P.pitch=0;P.ammo=A.api.magOf();P.reload=0;
   const e=A.api.spawn('shard',new (P.pos.constructor)(0,0,h==='m'?-3:-6));e.spawn=0;e.hp=e.maxHp=99999;e.speed=0;
   for(let i=0;i<90;i++){e.p.set(0,0,h==='m'?-3:-6);e.v.set(0,0,0);A.setMouse(h==='m',h==='r'&&(w!=='railbow'||i<70));A.step(1/60);}
-  A.setMouse(false,false);for(let i=0;i<20;i++)A.step(1/60);
+  A.setMouse(false,false);for(let i=0;i<60;i++)A.step(1/60);
   out[w]=Math.round(99999-e.hp);}
  return out;},list);
 console.log(JSON.stringify(r));console.log(e.slice(0,4).join('\n')||'no errors');await b.close();})();
