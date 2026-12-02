@@ -966,7 +966,7 @@ function damage(e, amt, opt = {}) {
   if (e.type === 'wraith' && e.ghost && !opt.strike) amt *= .25;
   if (e.frozenT > 0) amt *= 1.25;
   if (e.ev2 === 2) amt *= e.vulT > 0 ? 2 : e.crownUp ? .5 : 1;
-  if (e.ev2 === 0 && e.head && e.head.y < .5) amt *= .55;
+  if (e.ev2 === 0 && e.shallow) amt *= .55;
   if (e.ev2 === 1) { if (e.stun > 0) amt *= 1.5; if (e.echoT > 0) e.echoT = Math.min(e.echoT, .01); }
   if (e.boss !== undefined && !opt.strike && !opt.remote) amt *= P.S.bossDmg;
   if (e.puppet) { // the partner's screen owns this boss: show the hit here and send it over
@@ -1695,6 +1695,7 @@ function moveEnemy(e, dt) {
   e.p.x += (e.v.x * sl + e.kb.x) * dt; e.p.z += (e.v.z * sl + e.kb.z) * dt;
   e.kb.multiplyScalar(Math.exp(-dt * 6));
   for (const p of pillars) { const ax = e.p.x - p.x, az = e.p.z - p.z, d = Math.hypot(ax, az), m = p.r + e.r; if (d < m && d > .01) { e.p.x = p.x + ax / d * m; e.p.z = p.z + az / d * m; } }
+  if (HOLES.length && e.boss === undefined) pushHoles(e.p, e.r);
   const r = Math.hypot(e.p.x, e.p.z), LM = lim() - 1; if (r > LM && !(G.walk && G.walk.big && G.walk.open && e.boss === undefined)) { e.p.x *= LM / r; e.p.z *= LM / r; } if (G.walk && G.walk.open && e.boss === undefined) clampWalk(e.p, e.r * .8);
 }
 function faceYaw(e, x, z, k, dt) { const t = Math.atan2(x - e.p.x, z - e.p.z); let d = t - e.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); e.yaw += d * clamp(k * dt, 0, 1); }
@@ -3080,6 +3081,7 @@ function updatePlayer(dtP, real) {
   P.pos.addScaledVector(P.vel, dtP); webConstrain();
   if (P.pos.y <= 0) { if (!P.grounded && P.vel.y < -9) { audio.land(); addTrauma(.08); if (S.pound && P.peak > 2.6) heavyLanding(P.peak); } P.pos.y = 0; P.vel.y = 0; P.grounded = true; P.jumps = 0; } else P.grounded = false;
   for (const p of pillars) { const ax = P.pos.x - p.x, az = P.pos.z - p.z, d = Math.hypot(ax, az), m = p.r + .55; if (d < m && d > .001) { P.pos.x = p.x + ax / d * m; P.pos.z = p.z + az / d * m; } }
+  if (HOLES.length) pushHoles(P.pos, .45);
   const r = Math.hypot(P.pos.x, P.pos.z), LM = lim() - .8; if (r > LM && !(G.walk && G.walk.big && G.walk.open)) { P.pos.x *= LM / r; P.pos.z *= LM / r; } if (G.walk && G.walk.open) clampWalk(P.pos, .8);
   if (P.grounded && l > .5 && (f || s)) P.bob += dtP * 11;
 
@@ -3203,7 +3205,7 @@ const reticle = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMa
 reticle.rotation.x = -Math.PI / 2; reticle.scale.set(11, 11, 1); reticle.visible = false; scene.add(reticle);
 const lzO = new THREE.Vector3(), lzD = new THREE.Vector3(), lzE = new THREE.Vector3();
 function resetOrbs() { orbM.geometry = ORBG.bead; orbC.copy(accentHot); G.orbT = null; clearSig(); }
-function hideLaser() { laser.visible = false; reticle.visible = false; G.laserOn = false; }
+function hideLaser() { hideDeep(); laser.visible = false; reticle.visible = false; G.laserOn = false; }
 function aimLaser(e, step) {
   const q = v1.set(P.pos.x, P.pos.y + 1, P.pos.z).sub(e.aim), l = q.length();
   if (l > .001) e.aim.addScaledVector(q, Math.min(1, step / l));
@@ -3355,7 +3357,8 @@ function frame(now) {
   if (!G.readyFired) { G.readyFired = true; dispatchEvent(new Event('as-ready')); }
   if (G.mode === 'play') {
     fpsT += real; fpsN++;
-    if (fpsT >= 2.5) { const f = fpsN / fpsT; fpsSlow = f < 42 ? fpsSlow + 1 : 0; if (fpsSlow >= 2) { if (view.lowerQuality()) composer.render(0); fpsSlow = 0; } fpsT = 0; fpsN = 0; }
+    // aim for 60 fps: if it keeps running under ~54, render at a lower resolution (straight away if it is far under)
+    if (fpsT >= 2) { const f = fpsN / fpsT; fpsSlow = f < 54 ? fpsSlow + (f < 36 ? 2 : 1) : 0; if (fpsSlow >= 2) { if (view.lowerQuality()) composer.render(0); fpsSlow = 0; } fpsT = 0; fpsN = 0; }
   }
 }
 function step(real) {
@@ -3388,7 +3391,7 @@ function step(real) {
     for (let i = enemies.length - 1; i >= 0; i--) { const e = enemies[i]; if (e.dead) { if (e.boss !== undefined || !strikes.some(s => s.t === e)) enemies.splice(i, 1); continue; } updateEnemy(e, (e.ev !== undefined || e.ev2 !== undefined) && G.mode === 'play' ? Math.max(dtW, real * .33) : dtW); }
     strikes.forEach(s => { s.age += real; if (s.t && !s.t.dead) s.world.copy(s.t.p).add(s.local); });
     fx.drawStrikes(strikes, G.t);
-    updateSig(G.boss && (G.boss.ev !== undefined || G.boss.ev2 !== undefined) ? Math.max(dtW, real * .33) : dtW); if (isFF2()) { G.houndTok = (G.houndTok || 0) - dtW; G.frozenShow = (G.frozenShow || 0) - real; updateStatues(dtW); ff2ExitTick(real); } updateOrbs(dtW); updateWaves(dtW); updateCrescents(dtW); updateBurn(dtW); updateNades(dtW); updateFrost(dtW); updateChaks(holding ? real : dtW); updateWebs(dtW, real); updateHalves(dtW); updateTrail(dtW); updateBolts(dtW); updateFireballs(dtW); updateRailCharges(dtW);
+    updateSig(G.boss && (G.boss.ev !== undefined || G.boss.ev2 !== undefined) ? Math.max(dtW, real * .33) : dtW); if (isFF2()) { G.houndTok = (G.houndTok || 0) - dtW; G.frozenShow = (G.frozenShow || 0) - real; updateStatues(dtW); ff2ExitTick(real); updateHoles(dtW); } updateOrbs(dtW); updateWaves(dtW); updateCrescents(dtW); updateBurn(dtW); updateNades(dtW); updateFrost(dtW); updateChaks(holding ? real : dtW); updateWebs(dtW, real); updateHalves(dtW); updateTrail(dtW); updateBolts(dtW); updateFireballs(dtW); updateRailCharges(dtW);
     comboT -= real; if (comboT <= 0) { combo = 0; style = Math.max(0, style - real * 7); }
     { const few = G.event && G.mode === 'play' && !G.boss && !G.waitExit && aliveCount() > 0 && aliveCount() <= 3; G.huntT = few ? (G.huntT || 0) + real : 0; G.hunt = G.huntT > 1.5; }
     if (G.mode === 'play' && !snap && !holding && !G.duo && !G.waitExit) {
@@ -3460,7 +3463,7 @@ const DUO_TEST = location.search.includes('duotest'), RIFT = MAIN + 5;
 const net = { conn: null, open: false, peer: null, role: null, partner: '', send(o) { if (this.open && this.conn) { try { this.conn.send(o); } catch { /* dropped */ } } } };
 const remote = { pos: new THREE.Vector3(0, 0, 14), tgt: new THREE.Vector3(0, 0, 14), yaw: 0, sw: 0, hp: 100, maxHp: 100, down: false, mesh: null, blade: null };
 const myName = () => (PL ? PL.name : 'Player');
-function netClose() { clearTimeout(net.wait); net.tries = 0; try { if (net.conn) net.conn.close(); } catch { /* gone */ } try { if (net.peer) net.peer.destroy(); } catch { /* gone */ } Object.assign(net, { conn: null, open: false, peer: null, role: null, partner: '' }); }
+function netClose() { clearTimeout(net.wait); net.tries = 0; net.run = (net.run || 0) + 1; if (net.role === 'host' && G.duoCode && !DUO_TEST) SIGP('close', { code: G.duoCode }).catch(() => {}); try { if (net.conn) net.conn.close(); } catch { /* gone */ } Object.assign(net, { conn: null, open: false, peer: null, role: null, partner: '' }); }
 function netWire(c) {
   net.conn = c;
   c.on('open', () => { if (net.conn !== c) return; net.open = true; clearTimeout(net.wait); net.send({ t: 'hello', name: myName() }); renderDuo(); });
@@ -3478,24 +3481,6 @@ const ICE_SRV = { iceServers: [
   { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun2.l.google.com:19302'] }, { urls: 'stun:stun.cloudflare.com:3478' },
   { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' },
 ] };
-const PEER_OPT = { config: ICE_SRV, debug: 0, pingInterval: 4000 };
-// keep the link to the matchmaking server alive: if it drops, reconnect a few times instead of silently going deaf
-function keepPeer(peer) {
-  let tries = 0;
-  peer.on('open', () => { tries = 0; });
-  peer.on('disconnected', () => { if (net.peer !== peer || peer.destroyed) return; if (tries++ < 6) setTimeout(() => { if (net.peer === peer && !peer.destroyed && peer.disconnected) try { peer.reconnect(); } catch { /* next try */ } }, 800 * tries); else duoStatus('Lost the online server. Press HOST or JOIN again.'); });
-}
-function duoRetry() {
-  if (net.role !== 'guest' || net.open) return;
-  net.tries = (net.tries || 0) + 1;
-  if (net.tries <= 2 && net.peer && !net.peer.destroyed) { duoStatus(`Connecting… (try ${net.tries + 1})`); try { if (net.conn) net.conn.close(); } catch { /* gone */ } net.conn = null; setTimeout(() => duoDial(), 600); }
-  else duoStatus('Could not reach your partner. Check the code, or one of your networks may block online play (school Wi-Fi often does).');
-}
-function duoDial() {
-  const peer = net.peer; if (!peer || peer.destroyed || net.role !== 'guest') return;
-  netWire(peer.connect('aftershock-duo-' + G.duoCode, { reliable: true }));
-  clearTimeout(net.wait); net.wait = setTimeout(() => { if (!net.open && net.role === 'guest') duoRetry(); }, 14000);
-}
 // test transport: two tabs of the same page talk over a BroadcastChannel instead of the internet
 function bcConn(code, me) {
   const bc = new BroadcastChannel('as-duo-' + code), h = {}, other = me === 'h' ? 'g' : 'h';
@@ -3503,46 +3488,83 @@ function bcConn(code, me) {
   return { on(k, f) { h[k] = f; }, send(d) { bc.postMessage({ to: other, d }); }, close() { bc.close(); }, knock() { bc.postMessage({ to: other, open: 1, ask: 1 }); } };
 }
 const CODE_CH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+// Our own matchmaking: the players swap connection details through /api/duo (no outside server), then talk directly over WebRTC.
+const SIGP = async (op, body) => { const r = await fetch('/api/duo', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op, ...body }) }); const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(j.error || 'Server error ' + r.status); e.status = r.status; throw e; } return j; };
+const SIGGET = async code => { const r = await fetch('/api/duo?code=' + code + '&t=' + Date.now(), { credentials: 'same-origin', cache: 'no-store' }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Server error ' + r.status); return j.room; };
+const iceDone = pc => new Promise(ok => { if (pc.iceGatheringState === 'complete') return ok(); const t = setTimeout(ok, 3500); pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); ok(); } }); });
+// a WebRTC data channel dressed up with the same on/send/close shape the game already uses
+function rtcConn(pc, dc) {
+  const h = {}; let shut = false;
+  const fire = (k, v) => { if (h[k]) h[k](v); };
+  dc.onopen = () => fire('open'); dc.onmessage = ev => { try { fire('data', JSON.parse(ev.data)); } catch { /* bad packet */ } };
+  dc.onclose = () => { if (!shut) fire('close'); };
+  pc.onconnectionstatechange = () => { if (['failed', 'closed'].includes(pc.connectionState) && !shut) fire('error'); };
+  return { pc, on(k, f) { h[k] = f; }, send(o) { if (dc.readyState === 'open') dc.send(JSON.stringify(o)); }, close() { shut = true; try { dc.close(); } catch { /* gone */ } try { pc.close(); } catch { /* gone */ } } };
+}
+const sleep = ms => new Promise(ok => setTimeout(ok, ms));
+const newCode = () => Array.from({ length: 5 }, () => CODE_CH[Math.floor(rnd(CODE_CH.length))]).join('');
+function duoRetry() {
+  if (net.role !== 'guest' || net.open) return;
+  net.tries = (net.tries || 0) + 1;
+  if (net.tries <= 2) { duoStatus(`Connecting… (try ${net.tries + 1})`); try { if (net.conn) net.conn.close(); } catch { /* gone */ } net.conn = null; setTimeout(() => duoDial(), 600); }
+  else duoStatus('Could not reach your partner. Check the code. If it still fails, one of your networks is blocking direct connections (school Wi-Fi often does).');
+}
+// guest: make an offer, post it, wait for the host's answer
+async function duoDial() {
+  if (net.role !== 'guest' || net.open) return;
+  const run = net.run = (net.run || 0) + 1, code = G.duoCode, id = Math.random().toString(36).slice(2, 10);
+  try {
+    const room = await SIGGET(code); if (net.run !== run) return;
+    if (!room) { duoStatus('No game with that code. Check it, and that your partner is still on the HOST screen.'); return; }
+    const pc = new RTCPeerConnection(ICE_SRV), dc = pc.createDataChannel('duo', { ordered: true }), c = rtcConn(pc, dc); netWire(c);
+    await pc.setLocalDescription(await pc.createOffer()); await iceDone(pc); if (net.run !== run) return;
+    await SIGP('offer', { code, id, sdp: JSON.stringify(pc.localDescription) }); duoStatus('Waiting for the host…');
+    clearTimeout(net.wait); net.wait = setTimeout(() => { if (!net.open && net.role === 'guest' && net.run === run) duoRetry(); }, 25000);
+    for (let i = 0; i < 40 && net.run === run && !net.open; i++) {
+      await sleep(1200); const r2 = await SIGGET(code).catch(() => null);
+      if (r2 && r2.id === id && r2.answer) { await pc.setRemoteDescription(JSON.parse(r2.answer)); duoStatus('Connecting…'); return; }
+    }
+  } catch (err) { if (net.run === run) duoStatus(/sign in/i.test(err.message) ? 'Sign in to play online.' : 'Could not reach the online server. Try again.'); }
+}
+// host: open a room, wait for an offer, answer it; a newer offer (the guest retrying) replaces the old attempt
+async function duoListen() {
+  const run = net.run = (net.run || 0) + 1; let seen = '';
+  while (net.role === 'host' && net.run === run) {
+    if (!net.open) {
+      const room = await SIGGET(G.duoCode).catch(() => undefined);
+      if (room === null) { try { await SIGP('host', { code: G.duoCode }); } catch { /* try again */ } }
+      else if (room && room.offer && room.id !== seen) {
+        seen = room.id; duoStatus(`${room.guest || 'Your partner'} is connecting…`);
+        try {
+          if (net.conn) try { net.conn.close(); } catch { /* gone */ }
+          const pc = new RTCPeerConnection(ICE_SRV); let c = null;
+          pc.ondatachannel = ev => { c = rtcConn(pc, ev.channel); netWire(c); };
+          net.conn = { close() { try { pc.close(); } catch { /* gone */ } } };
+          await pc.setRemoteDescription(JSON.parse(room.offer)); await pc.setLocalDescription(await pc.createAnswer()); await iceDone(pc);
+          await SIGP('answer', { code: G.duoCode, id: room.id, sdp: JSON.stringify(pc.localDescription) });
+        } catch { duoStatus('A join attempt failed. Ask your partner to press JOIN again.'); }
+      }
+    }
+    await sleep(net.open ? 4000 : 1500);
+  }
+}
 function duoHost() {
-  netClose(); net.role = 'host'; const code = Array.from({ length: 5 }, () => CODE_CH[Math.floor(rnd(CODE_CH.length))]).join(''); G.duoCode = code;
+  netClose(); net.role = 'host'; G.duoCode = newCode();
   duoStatus('Starting…');
-  if (DUO_TEST) { netWire(bcConn(code, 'h')); duoStatus('Waiting for your partner to join…'); renderDuo(); return; }
-  import('peerjs').then(({ Peer }) => {
-    const start = (n) => {
-      if (net.role !== 'host') return;
-      const peer = new Peer('aftershock-duo-' + G.duoCode, PEER_OPT); net.peer = peer; keepPeer(peer);
-      peer.on('open', () => { duoStatus('Waiting for your partner to join…'); renderDuo(); });
-      // only one partner; a newer join attempt replaces one that never finished connecting
-      peer.on('connection', c => { if (net.open) { c.close(); return; } if (net.conn) try { net.conn.close(); } catch { /* gone */ } netWire(c); duoStatus('Your partner is connecting…'); });
-      peer.on('error', er => {
-        if (net.peer !== peer) return;
-        if (er.type === 'unavailable-id') { peer.destroy(); G.duoCode = Array.from({ length: 5 }, () => CODE_CH[Math.floor(rnd(CODE_CH.length))]).join(''); renderDuo(); start(n); return; }
-        if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(er.type) && n < 3 && !net.open) { duoStatus('Reaching the online server…'); peer.destroy(); setTimeout(() => start(n + 1), 1200 * (n + 1)); return; }
-        if (!net.open) duoStatus('Could not start online play. Your network may block it (school Wi-Fi often does).');
-      });
-    };
-    start(0);
-  }).catch(() => duoStatus('Could not load online play.'));
+  if (DUO_TEST) { netWire(bcConn(G.duoCode, 'h')); duoStatus('Waiting for your partner to join…'); renderDuo(); return; }
+  (async () => {
+    for (let i = 0; i < 4; i++) {
+      try { await SIGP('host', { code: G.duoCode }); duoStatus('Waiting for your partner to join…'); renderDuo(); duoListen(); return; }
+      catch (err) { if (err.status === 409) { G.duoCode = newCode(); renderDuo(); continue; } duoStatus(err.status === 401 ? 'Sign in to play online.' : 'Could not reach the online server. Try again.'); return; }
+    }
+  })();
   renderDuo();
 }
 function duoJoin(code) {
   code = String(code || '').trim().toUpperCase(); if (code.length !== 5) { duoStatus('Type the 5-letter code from your partner.'); return; }
   netClose(); net.role = 'guest'; net.tries = 0; G.duoCode = code; duoStatus('Connecting…'); renderDuo();
   if (DUO_TEST) { const c = bcConn(code, 'g'); netWire(c); c.knock(); return; }
-  import('peerjs').then(({ Peer }) => {
-    const start = (n) => {
-      if (net.role !== 'guest') return;
-      const peer = new Peer(PEER_OPT); net.peer = peer; keepPeer(peer);
-      peer.on('open', () => { if (!net.conn && !net.open) duoDial(); });
-      peer.on('error', er => {
-        if (net.peer !== peer) return;
-        if (er.type === 'peer-unavailable') { clearTimeout(net.wait); net.conn = null; duoStatus('No game with that code. Check it, and that your partner is still on the HOST screen.'); return; }
-        if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(er.type) && n < 3 && !net.open) { duoStatus('Reaching the online server…'); peer.destroy(); setTimeout(() => start(n + 1), 1200 * (n + 1)); return; }
-        if (!net.open) duoStatus('Could not connect. Your network may block online play (school Wi-Fi often does).');
-      });
-    };
-    start(0);
-  }).catch(() => duoStatus('Could not load online play.'));
+  duoDial();
 }
 function duoStatus(t) { G.duoStat = t; const el = $('dstat'); if (el) el.textContent = t; }
 function renderDuo() {
@@ -3889,10 +3911,10 @@ function ff2World(k) {
     scatter(40, e => e < -2 && e > -6, (x, z) => drifts.push({ x, z, y: 0, sx: rnd(1.5, 3), sy: rnd(.2, .45), sz: rnd(1, 2), ry: rnd(6) }));
     inst(new THREE.IcosahedronGeometry(1, 0), iceMat, bergs); inst(new THREE.ConeGeometry(.6, 1, 5), iceMat, shards); inst(new THREE.DodecahedronGeometry(1, 0), snowMat, drifts);
     // little loose crystals along the route that Mimics hide among
-    scatter(22, e => e < -2.5, (x, z) => { if (Math.hypot(x, z) < ARENA) return; const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rnd(6); g.add(mimicLook(iceMat)); arena.add(g); });
+    scatter(12, e => e < -2.5, (x, z) => { if (Math.hypot(x, z) < ARENA) return; const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rnd(6); g.add(mimicLook(iceMat)); arena.add(g); });
     // shapes and lights deep under the ice, all along the route
     for (let i = 0; i < 6; i++) { const m = new THREE.Mesh(DISC_G, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .0, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.position.y = .012; m.userData = { a: rnd(6.283), r: rnd(10, 26), sp: rnd(.03, .07) * (i % 2 ? 1 : -1), s: rnd(5, 9) }; m.scale.set(m.userData.s, m.userData.s * .35, 1); arena.add(m); ff2.shadows.push(m); }
-    let li = 0; scatter(70, e => e < -1, (x, z) => { const m = new THREE.Mesh(DISC_G, poolDisc(new THREE.Color(.15, .45, 1.1), .0)); m.rotation.x = -Math.PI / 2; m.position.set(x, .016, z); m.userData = { x, z, s: rnd(.15, .6), ph: rnd(6), fixed: true }; m.scale.setScalar(m.userData.s); arena.add(m); ff2.lights.push(m); li++; });
+    let li = 0; scatter(26, e => e < -1, (x, z) => { const m = new THREE.Mesh(DISC_G, poolDisc(new THREE.Color(.15, .45, 1.1), .0)); m.rotation.x = -Math.PI / 2; m.position.set(x, .016, z); m.userData = { x, z, s: rnd(.15, .6), ph: rnd(6), fixed: true }; m.scale.setScalar(m.userData.s); arena.add(m); ff2.lights.push(m); li++; });
     // cracks that spread every stage (around the arena)
     const cm = new THREE.MeshBasicMaterial({ color: new THREE.Color(.45, .95, 1.8), transparent: true, opacity: .75, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
     for (let j = 0; j < 14; j++) { let x = rnd(-6, 6), z = rnd(-6, 6), a = rnd(6.283); const g = new THREE.Group(); g.visible = false; arena.add(g); ff2.cracks.push(g); for (let i = 0; i < 9; i++) { const L = rnd(1.5, 3.5); a += rnd(-.6, .6); const s = new THREE.Mesh(new THREE.PlaneGeometry(L, rnd(.04, .09)), cm); s.rotation.set(-Math.PI / 2, 0, -a); s.position.set(x + Math.cos(a) * L / 2, .02, z + Math.sin(a) * L / 2); g.add(s); x += Math.cos(a) * L; z += Math.sin(a) * L; if (Math.hypot(x, z) > ARENA - 2) break; } }
@@ -3975,14 +3997,30 @@ function crystalAt(x, z, r, h) {
   const top = new THREE.Mesh(GEO.spike, iceMat); top.scale.set(r * 1.6, r * 2, r * 1.6); top.position.set(x, h + r, z); arena.add(top);
   pillars.push({ x, z, r: r + .25 });
 }
+// ---- Part II set pieces ----
+const woodMat = new THREE.MeshStandardMaterial({ color: 0x6a5240, roughness: .8, flatShading: true, emissive: 0x120a04 }); KEEP.add(woodMat);
+const frostWood = new THREE.MeshStandardMaterial({ color: 0x6f7f90, roughness: .7, flatShading: true, emissive: 0x0a121c }); KEEP.add(frostWood);
+// icicles hanging under an edge: n cones from (x0..x1) at height y, local to group g
+const ICI_G = new THREE.ConeGeometry(.5, 1, 5);
+function icicles(g, n, x0, x1, y, z, len = 1.2) { const im = new THREE.InstancedMesh(ICI_G, iceMat, n); for (let i = 0; i < n; i++) { const L = len * (.4 + Math.random() * .8); QE.setFromEuler(new THREE.Euler(Math.PI, 0, 0)); MM.compose(v1.set(lerp(x0, x1, (i + Math.random() * .6) / n), y - L / 2, z), QE, v2.set(.18, L, .18)); im.setMatrixAt(i, MM); } g.add(im); }
+// a ship frozen into the ice: a real hull shape with ribs showing through a hole, a broken mast, torn sails, icicles
 function wreck(x, y, z, ry, lean) {
   const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.set(lean, ry, lean * .5); arena.add(g);
-  const hull = new THREE.Mesh(new THREE.BoxGeometry(4, 3, 12), stoneMat); hull.position.set(0, -.8, 0); hull.rotation.z = .25; g.add(hull);
-  for (const [h, zz] of [[18, -2], [13, 3.5]]) {
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(.18, .26, h, 6), stoneMat); mast.position.set(0, h / 2, zz); g.add(mast);
-    const yard = new THREE.Mesh(new THREE.CylinderGeometry(.1, .1, 6, 5), stoneMat); yard.rotation.z = Math.PI / 2; yard.position.set(0, h * .78, zz); g.add(yard);
-    const sail = new THREE.Mesh(new THREE.PlaneGeometry(5.4, h * .45, 4, 3), iceMat); sail.position.set(0, h * .52, zz + .1); sail.rotation.y = Math.PI / 2; g.add(sail);
-  }
+  const hs = new THREE.Shape(); hs.moveTo(-2.4, 2.2); hs.quadraticCurveTo(-2.6, -1.4, 0, -2.2); hs.quadraticCurveTo(2.6, -1.4, 2.4, 2.2); hs.lineTo(2.1, 2.2); hs.quadraticCurveTo(2.2, -1.1, 0, -1.9); hs.quadraticCurveTo(-2.2, -1.1, -2.1, 2.2); hs.lineTo(-2.4, 2.2);
+  const hull = new THREE.Mesh(new THREE.ExtrudeGeometry(hs, { depth: 11, bevelEnabled: false, curveSegments: 6 }), woodMat); hull.position.z = -5.5; g.add(hull);
+  const bow = new THREE.Mesh(new THREE.ConeGeometry(2.4, 4.5, 8, 1, false, 0, Math.PI), woodMat); bow.rotation.set(Math.PI / 2, 0, Math.PI); bow.position.set(0, .2, -7.7); bow.scale.y = 1; g.add(bow);
+  const stern = new THREE.Mesh(new THREE.BoxGeometry(4.6, 3.2, .4), woodMat); stern.position.set(0, .7, 5.6); g.add(stern);
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(4.2, .25, 9), frostWood); deck.position.set(0, 1.6, .3); deck.rotation.z = -.05; g.add(deck);
+  const snow = new THREE.Mesh(new THREE.BoxGeometry(4.3, .35, 6), snowMat); snow.position.set(.1, 1.85, -1); g.add(snow);
+  for (let i = 0; i < 5; i++) { const r = new THREE.Mesh(new THREE.TorusGeometry(2.3, .12, 4, 10, Math.PI), frostWood); r.rotation.z = Math.PI; r.position.set(0, 1.9, -4.5 + i * 2); g.add(r); }
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(.2, .28, 11, 6), woodMat); mast.position.set(0, 7, -1); mast.rotation.z = .12; g.add(mast);
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(.16, .2, 4, 6), woodMat); top.position.set(1.7, 2.2, 3.5); top.rotation.set(.3, 0, 1.3); g.add(top);
+  const yard = new THREE.Mesh(new THREE.CylinderGeometry(.1, .1, 6.5, 5), woodMat); yard.rotation.set(0, .2, Math.PI / 2 + .15); yard.position.set(0, 10.4, -1); g.add(yard);
+  const sg = new THREE.PlaneGeometry(5.6, 5, 6, 5); { const pa = sg.attributes.position; for (let i = 0; i < pa.count; i++) { const yy = pa.getY(i); pa.setZ(i, Math.sin(pa.getX(i) * .8) * .4 + (yy < -1.5 ? Math.random() * .6 : 0)); if (yy < -2 && Math.random() < .4) pa.setY(i, yy + Math.random() * 1.5); } sg.computeVertexNormals(); }
+  const sail = new THREE.Mesh(sg, new THREE.MeshStandardMaterial({ color: 0xb8c4d0, roughness: .9, side: THREE.DoubleSide, flatShading: true, transparent: true, opacity: .92 })); sail.position.set(0, 7.8, -.7); sail.rotation.y = .2; g.add(sail);
+  icicles(g, 9, -2, 2, 1.45, 4.5, 1.3); icicles(g, 6, -2.8, 2.8, 10.3, -1, .9);
+  const lamp = new THREE.Mesh(GEO.ico, new THREE.MeshBasicMaterial({ color: LAMPC.clone().multiplyScalar(.8) })); lamp.scale.setScalar(.25); lamp.position.set(0, 3.2, 5.9); g.add(lamp);
+  return g;
 }
 
 // a cluster of small crystals: the map decoration, and also exactly what a Mimic looks like
@@ -4387,14 +4425,14 @@ function ff2Ambient(real, dtW) {
 /* ---------- Part II bosses ---------- */
 BOSSES[MAIN + 5] = BOSSES[MAIN + 4]; // the Rift slot (Duo uses its own bosses)
 BOSSES.push(
-  { name: 'THE DEEP', type: 0, ev2: 0, hp: 7200, r: 3.2, moves: ['arc', 'breach', 'pressure', 'arc', 'undertow', 'breach', 'summon', 'pressure'] },
+  { name: 'THE DEEP', type: 0, ev2: 0, hp: 8600, r: 1.9, moves: ['bite', 'laser', 'dive', 'arc', 'roar', 'bite', 'summon', 'dive', 'laser', 'roar'] },
   { name: 'LIGHTLESS', type: 1, ev2: 1, hp: 16000, r: 2.4, moves: ['swipe', 'grasp', 'lightsout', 'swipe', 'echo', 'grasp', 'summon', 'swipe'] },
   { name: 'THE LONG NIGHT', type: 2, ev2: 2, hp: 19000, r: 5.6, moves: ['starfall', 'orbs', 'eclipse', 'starfall', 'dawn', 'orbs', 'summon', 'eclipse'] },
 );
 BOSS_FX[MAIN + 5] = BOSS_FX[MAIN + 4];
 BOSS_FX.push({ c: 0x6fd8ff, orb: 'icicle', tg: -5 }, { c: 0xd8e6ff, orb: 'shard', tg: -6 }, { c: 0xffe6a8, orb: 'flake', tg: 0 });
 const FF2_SUMMON = [['hound', 'hound', 'mimic'], ['shiver', 'wraith', 'shiver'], ['knight', 'hound', 'hound', 'wraith']];
-const SIG2 = { arc: 'THE DEEP SURFACES', breach: 'BREACH', undertow: 'UNDERTOW', pressure: 'PRESSURE RING', swipe: '', grasp: 'GRASP', lightsout: 'LIGHTS OUT', echo: 'ECHO', starfall: 'STARFALL', eclipse: 'ECLIPSE', dawn: 'DAWN DENIED', orbs: '', summon: '' };
+const SIG2 = { bite: 'JAWS', laser: 'ABYSSAL BEAM', roar: 'ROAR OF THE DEEP', dive: 'DIVE BOMB', arc: 'THE DEEP SURFACES', breach: 'BREACH', undertow: 'UNDERTOW', pressure: 'PRESSURE RING', swipe: '', grasp: 'GRASP', lightsout: 'LIGHTS OUT', echo: 'ECHO', starfall: 'STARFALL', eclipse: 'ECLIPSE', dawn: 'DAWN DENIED', orbs: '', summon: '' };
 const nightMat = () => new THREE.ShaderMaterial({
   uniforms: { uT: beamT, uF: { value: 0 } },
   vertexShader: 'varying vec3 vP,vN,vV;void main(){vP=position;vec4 mv=modelViewMatrix*vec4(position,1.);vN=normalize(normalMatrix*normal);vV=normalize(-mv.xyz);gl_Position=projectionMatrix*mv;}',
@@ -4427,29 +4465,86 @@ function lightlessPose(e, dt) {
   p.arms.forEach(a => { a.sh.rotation.x = -w * 2.2 + Math.sin(e.walkT + a.sd) * .08; a.el.rotation.x = -w * .8 - .15; a.sh.rotation.z = a.sd * (.12 + w * .35); });
   if (Math.random() < dt * 8) { const a = p.arms[Math.random() < .5 ? 0 : 1]; a.hand.getWorldPosition(v1); fx.spark(v1, 1, CHILLC, .6, .08, 1.5, .9); }
 }
-const deepMat = new THREE.MeshStandardMaterial({ color: 0x2a4a66, metalness: .75, roughness: .22, flatShading: true, emissive: 0x06182a, envMapIntensity: 2 });
-KEEP.add(deepMat);
+const DEEP_BEAMS = [];
+function hideDeep() { if (DEEP_BEAMS.some(b => b.visible)) audio.laser(false); DEEP_BEAMS.forEach(b => { b.visible = false; }); DEEP_BEAMS.length = 0; clearHoles(); }
+const deepMat = new THREE.MeshStandardMaterial({ color: 0x2f6890, metalness: .5, roughness: .28, emissive: 0x0c2c46, envMapIntensity: 1.8, flatShading: true });
+const deepBelly = new THREE.MeshStandardMaterial({ color: 0x7fa6c2, metalness: .3, roughness: .4, emissive: 0x0c2438, flatShading: true });
+const deepPlate = new THREE.MeshStandardMaterial({ color: 0x9fd0ee, metalness: .4, roughness: .12, flatShading: true, emissive: 0x123a58, envMapIntensity: 2.2 });
+const deepFin = new THREE.MeshStandardMaterial({ color: 0x3f7aa0, metalness: .3, roughness: .25, emissive: 0x0a2840, side: THREE.DoubleSide, transparent: true, opacity: .88 });
+KEEP.add(deepMat); KEEP.add(deepBelly); KEEP.add(deepPlate); KEEP.add(deepFin);
+const DEEP_SEG = 14, DEEP_GAP = 1.75, DSPH = new THREE.IcosahedronGeometry(1, 1);
+const finGeo = (len, w) => { const s = new THREE.Shape(); s.moveTo(0, 0); s.quadraticCurveTo(len * .4, w * 1.1, len, w * .35); s.lineTo(len * .78, 0); s.lineTo(len, -w * .25); s.quadraticCurveTo(len * .45, -w * .2, 0, 0); return new THREE.ExtrudeGeometry(s, { depth: .04, bevelEnabled: false, curveSegments: 8 }); };
 function buildDeep(parts, core, o) {
-  // a long armoured eel of dark ice, with rows of gill lights along its sides
-  parts.segs = []; const gm = new THREE.MeshBasicMaterial({ color: new THREE.Color(.4, 1.6, 2.6) });
-  for (let i = 0; i < 12; i++) {
-    const g = new THREE.Group(), s = i === 0 ? 1.5 : 1.35 * (1 - i / 16); o.add(g);
-    const body = new THREE.Mesh(GEO.hex, deepMat); body.userData.base = deepMat; body.rotation.x = Math.PI / 2; body.scale.set(s * 1.4, s * 2, s * 1.2); g.add(body);
-    const plate = new THREE.Mesh(GEO.spike, iceMat); plate.userData.base = iceMat; plate.scale.set(s * .7, s * 1.4, s * .7); plate.position.y = s * 1.2; plate.rotation.x = -.5; g.add(plate);
-    for (const sd of [-1, 1]) for (let j = 0; j < 2; j++) { const l = new THREE.Mesh(GEO.octa, gm); l.scale.set(.1, .1, .25); l.position.set(sd * s * 1.25, (j - .5) * s * .6, (j - .5) * s * .9); g.add(l); }
-    if (i === 0) {
-      parts.jaw = new THREE.Group(); parts.jaw.position.set(0, -.4, 1.5); g.add(parts.jaw);
-      const jw = new THREE.Mesh(GEO.octa, deepMat); jw.userData.base = deepMat; jw.scale.set(1.3, .45, 1.7); jw.position.z = .9; parts.jaw.add(jw);
-      for (let k = 0; k < 6; k++) { const t = new THREE.Mesh(GEO.spike, core); t.scale.set(.14, .55, .14); t.position.set((k - 2.5) * .38, .45, 1.2); parts.jaw.add(t); }
-      const head = new THREE.Mesh(GEO.octa, deepMat); head.userData.base = deepMat; head.scale.set(1.6, 1.1, 2.6); head.position.z = 1.2; g.add(head);
-      for (const sd of [-1, 1]) { const ey = new THREE.Mesh(GEO.ico, core); ey.scale.setScalar(.22); ey.position.set(sd * .8, .4, 2.6); g.add(ey); }
+  // a sea leviathan of dark ice: a smooth armoured body, glowing gill rows, pectoral fins, a fan tail,
+  // and a long head with a frill of ice spikes and a jaw that opens wide enough to fire a beam
+  parts.segs = []; const gm = new THREE.MeshBasicMaterial({ color: new THREE.Color(.35, 1.4, 2.4) }); parts.gm = gm;
+  const add = (g, geo, mat, p, s, r) => { const m = new THREE.Mesh(geo, mat); if (mat === deepMat || mat === deepPlate || mat === deepBelly) m.userData.base = mat; m.position.set(...p); m.scale.set(...s); if (r) m.rotation.set(...r); g.add(m); return m; };
+  for (let i = 0; i < DEEP_SEG; i++) {
+    const g = new THREE.Group(), k = i / (DEEP_SEG - 1), s = i === 0 ? 1.45 : 1.5 * (1 - k * .72); o.add(g); g.userData.s = s * 1.35; g.scale.setScalar(1.35);
+    if (i > 0) {
+      add(g, DSPH, deepMat, [0, 0, 0], [1.15 * s, 1 * s, 1.35 * s]);
+      add(g, DSPH, deepBelly, [0, -.35 * s, .1], [.95 * s, .7 * s, 1.2 * s]);
+      add(g, GEO.spike, deepPlate, [0, .95 * s, -.2 * s], [.35 * s, 1.1 * s, .5 * s], [-.7, 0, 0]);
+      for (const sd of [-1, 1]) for (let j = 0; j < 3; j++) { const l = new THREE.Mesh(GEO.octa, gm); l.scale.set(.09, .14, .26); l.position.set(sd * 1.08 * s, (j - 1) * .3 * s, (j - 1) * .45 * s); g.add(l); }
+      if (i === 2) for (const sd of [-1, 1]) { const f = new THREE.Mesh(finGeo(2.4, .9), deepFin); f.position.set(sd * 1.2 * s, -.3, 0); f.rotation.set(0, sd > 0 ? -Math.PI / 2 - .3 : Math.PI / 2 + .3, sd * -.5); f.scale.x = 1; g.add(f); (parts.fins || (parts.fins = [])).push({ f, sd }); }
+      if (i === DEEP_SEG - 1) { const t = new THREE.Mesh(finGeo(3.2, 1.8), deepFin); t.rotation.set(0, Math.PI / 2, Math.PI / 2); t.position.set(0, 0, -.6); g.add(t); const t2 = t.clone(); t2.rotation.z = -Math.PI / 2; g.add(t2); parts.tail = g; }
+    } else {
+      // head
+      add(g, DSPH, deepMat, [0, .1, .7], [1.25, .9, 2]);
+      add(g, GEO.octa, deepPlate, [0, .6, 1.2], [.75, .45, 1.9]);
+      add(g, GEO.octa, deepMat, [0, .05, 2.6], [.75, .5, 1.7]);
+      for (const sd of [-1, 1]) {
+        add(g, GEO.box, deepPlate, [sd * .78, .72, 1.6], [.4, .25, 1.5], [.1, sd * .25, sd * .2]);
+        const horn = add(g, new THREE.ConeGeometry(.22, 2.6, 6), deepPlate, [sd * .7, .9, -.3], [1, 1, 1], [-1.9, 0, sd * .5]);
+        const ey = new THREE.Mesh(GEO.ico, core); ey.scale.setScalar(.24); ey.position.set(sd * .82, .45, 2.2); g.add(ey);
+        const pu = new THREE.Mesh(GEO.ico, new THREE.MeshBasicMaterial({ color: 0x000000 })); pu.scale.set(.06, .17, .06); pu.position.set(sd * .99, .45, 2.3); g.add(pu);
+        for (let t = 0; t < 7; t++) { const tt = new THREE.Mesh(GEO.spike, iceMat); tt.scale.set(.09, .32, .09); tt.rotation.x = Math.PI; tt.position.set(sd * (.62 - t * .06), -.25, 1.2 + t * .38); g.add(tt); }
+      }
+      for (let i2 = 0; i2 < 9; i2++) { const a = -1.3 + i2 / 8 * 2.6, sp = new THREE.Mesh(GEO.spike, iceMat); sp.scale.set(.16, 1.1 + Math.cos(a) * .5, .16); sp.position.set(Math.sin(a) * 1.25, .4 + Math.cos(a) * .9, -.4); sp.rotation.set(-.9, 0, -a * .9); g.add(sp); }
+      parts.jaw = new THREE.Group(); parts.jaw.position.set(0, -.3, .2); g.add(parts.jaw);
+      add(parts.jaw, GEO.octa, deepMat, [0, -.2, 1.6], [.95, .35, 2.2]); add(parts.jaw, GEO.octa, deepBelly, [0, -.3, 1.5], [.8, .25, 1.9]);
+      for (const sd of [-1, 1]) for (let t = 0; t < 7; t++) { const tt = new THREE.Mesh(GEO.spike, iceMat); tt.scale.set(.08, .3, .08); tt.position.set(sd * (.6 - t * .06), .05, .8 + t * .38); parts.jaw.add(tt); }
+      parts.mouth = new THREE.Mesh(GEO.ico, new THREE.MeshBasicMaterial({ color: new THREE.Color(.2, .8, 1.4), transparent: true, opacity: .0, blending: THREE.AdditiveBlending, depthWrite: false })); parts.mouth.position.set(0, -.15, 2.4); parts.mouth.scale.set(.5, .3, .9); g.add(parts.mouth);
     }
     parts.segs.push(g);
   }
-  parts.shadow = new THREE.Mesh(DISC_G, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .55, depthWrite: false })); parts.shadow.rotation.x = -Math.PI / 2; parts.shadow.position.y = .02; parts.shadow.userData.skip = true; parts.shadow.scale.set(2.6, 7, 1); o.add(parts.shadow);
-  parts.gills = []; for (let i = 0; i < 8; i++) { const m = new THREE.Mesh(DISC_G, poolDisc(new THREE.Color(.3, 1.1, 2), .7)); m.rotation.x = -Math.PI / 2; m.position.y = .025; m.scale.setScalar(.35); m.userData.skip = true; o.add(m); parts.gills.push(m); }
+  // under the ice: its shadow and a wake of gill light show where it swims
+  parts.shadow = new THREE.Mesh(DISC_G, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .55, depthWrite: false })); parts.shadow.rotation.x = -Math.PI / 2; parts.shadow.position.y = .02; parts.shadow.userData.skip = true; parts.shadow.scale.set(2.6, 9, 1); o.add(parts.shadow);
+  parts.gills = []; for (let i = 0; i < 8; i++) { const m = new THREE.Mesh(DISC_G, poolDisc(new THREE.Color(.3, 1.1, 2), .7)); m.rotation.x = -Math.PI / 2; m.position.y = .025; m.scale.setScalar(.45); m.userData.skip = true; o.add(m); parts.gills.push(m); }
+  // the mouth beam
+  parts.beam = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 12, 1, true), new THREE.MeshBasicMaterial({ color: new THREE.Color(.6, 1.8, 2.8), transparent: true, opacity: .85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+  parts.beam.visible = false; parts.beam.frustumCulled = false; parts.beam.userData.skip = true; arena.add(parts.beam); DEEP_BEAMS.push(parts.beam);
+  parts.beamCore = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 8, 1, true), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 2.8, 3), fog: false })); parts.beamCore.visible = false; parts.beamCore.frustumCulled = false; arena.add(parts.beamCore); DEEP_BEAMS.push(parts.beamCore);
   parts.hist = [];
 }
+
+/* --- ice holes: where The Deep breaks through the ice it leaves open water you cannot cross, until it freezes over again --- */
+const HOLES = [];
+function iceHole(x, z, r = 3.4, life = 14) {
+  const d = Math.hypot(x, z); if (d > ARENA - 3) { x *= (ARENA - 3) / d; z *= (ARENA - 3) / d; }
+  for (const h of HOLES) if (Math.hypot(h.x - x, h.z - z) < h.r * .7) { h.t = Math.max(h.t, life * .7); return h; } // same spot again: keep it open
+  const g = new THREE.Group(); g.position.set(x, 0, z); scene.add(g);
+  const water = new THREE.Mesh(new THREE.CircleGeometry(r, 28), new THREE.MeshBasicMaterial({ color: 0x021022 })); water.rotation.x = -Math.PI / 2; water.position.y = .035; g.add(water);
+  const glint = new THREE.Mesh(DISC_G, poolDisc(new THREE.Color(.2, .7, 1.4), .5)); glint.rotation.x = -Math.PI / 2; glint.position.y = .04; glint.scale.setScalar(r * .9); g.add(glint);
+  const frost = new THREE.Mesh(new THREE.CircleGeometry(r + .1, 28), new THREE.MeshStandardMaterial({ color: 0xcfe6f6, roughness: .25, metalness: .2, transparent: true, opacity: 0, emissive: 0x123048 })); frost.rotation.x = -Math.PI / 2; frost.position.y = .05; g.add(frost);
+  const shards = new THREE.InstancedMesh(GEO.spike, iceMat, 16); for (let i = 0; i < 16; i++) { const a = i / 16 * 6.283 + rnd(-.15, .15), rr = r + rnd(-.1, .5), h2 = rnd(.4, 1.4); QE.setFromEuler(new THREE.Euler(Math.sin(a) * .7, 0, -Math.cos(a) * .7)); MM.compose(v1.set(Math.cos(a) * rr, h2 * .3, Math.sin(a) * rr), QE, v2.set(rnd(.25, .5), h2, rnd(.25, .5))); shards.setMatrixAt(i, MM); } g.add(shards);
+  const h = { x, z, r, t: life, life, g, water, frost, shards };
+  HOLES.push(h); fx.burst(v1.set(x, .4, z), 30, CHILLC, 12, .3, UPV); fx.spark(v1, 40, SNOWC, 10, .12, 6, .8); audio.crack();
+  return h;
+}
+function updateHoles(dt) {
+  for (let i = HOLES.length - 1; i >= 0; i--) {
+    const h = HOLES[i]; h.t -= dt;
+    const k = clamp(1 - h.t / 3, 0, 1); // the last 3 s: frost creeps in from the rim and the shards sink
+    h.frost.material.opacity = k * .95; h.frost.scale.setScalar(.2 + k * .8); h.shards.position.y = -k * 1.4; h.water.material.color.setRGB(.008 + k * .2, .06 + k * .3, .13 + k * .35);
+    if (Math.random() < dt * 4) fx.spark(v1.set(h.x + rnd(-h.r, h.r) * .7, .1, h.z + rnd(-h.r, h.r) * .7), 1, CHILLC, 1, .08, 1, .6);
+    if (h.t <= 0) { scene.remove(h.g); h.water.geometry.dispose(); h.frost.geometry.dispose(); h.frost.material.dispose(); h.water.material.dispose(); HOLES.splice(i, 1); audio.freeze(); fx.ring(v1.set(h.x, .1, h.z), h.r, .3, .4, CHILLC); }
+  }
+}
+function clearHoles() { HOLES.forEach(h => scene.remove(h.g)); HOLES.length = 0; }
+// open water is a wall: nothing on foot can walk into a hole
+function pushHoles(p, pad) { if (p.y > 1.2) return; for (const h of HOLES) { const ax = p.x - h.x, az = p.z - h.z, d = Math.hypot(ax, az), m = h.r * clamp(h.t / 3, .15, 1) + pad; if (d < m) { const n = d > .01 ? 1 / d : 0; p.x = h.x + (n ? ax * n : 1) * m; p.z = h.z + (n ? az * n : 0) * m; } } }
+
 function buildNight(parts, core, o) {
   // a giant robed figure made of night sky, with a crown of dim stars
   const B = new THREE.Group(); o.add(B); B.scale.setScalar(1.55); parts.nb = B; const nm = nightMat(); parts.nm = nm;
@@ -4464,7 +4559,7 @@ function buildNight(parts, core, o) {
 }
 function ff2SpawnBoss(B, e) {
   const k = B.ev2; e.ev2 = k; e.speed = 3.2;
-  if (k === 0) { e.under = false; e.cy = 1.2; e.st = 'swim'; e.t = 2.4; e.sw = rnd(6.283); e.head = new THREE.Vector3(0, -6, -10); }
+  if (k === 0) { e.under = false; e.cy = 1.2; e.r = 1.9; e.st = 'swim'; e.t = 2.4; e.sw = rnd(6.283); e.head = new THREE.Vector3(0, -1, -12); clearHoles(); }
   if (k === 1) { e.cy = 6.5; e.p.set(0, 0, -14); ff2.lamps.forEach(L => { if (lampLive(L)) L.lit = true; }); }
   if (k === 2) { e.cy = 13; e.r = 5.6; e.p.set(0, 0, -16); e.up = 1.4; }
   G.breachDodge = 0; G.deepWet = false; G.darkFor = 0; G.fullDark = false; G.relightT0 = 0; e.p2 = false;
@@ -4473,7 +4568,7 @@ function ff2BossTick(e, dt) {
   const hpK = e.hp / e.maxHp, rate = hpK < .5 ? 1.25 : 1; dt *= rate; e.t -= dt;
   // the frost aura from Part I stays: hugging the boss chills and hurts, even while time is held
   const pd = Math.hypot(P.pos.x - e.p.x, P.pos.z - e.p.z); e.auraT = (e.auraT || 0) - (G.lastReal || 0);
-  if (!e.under && pd < e.r + 2.6 && P.pos.y < 7 && e.auraT <= 0 && G.mode === 'play' && !snap) { e.auraT = .85; if (hurt(7 * D(), e.p)) chill(1); }
+  if (e.ev2 !== 0 && !e.under && pd < e.r + 2.6 && P.pos.y < 7 && e.auraT <= 0 && G.mode === 'play' && !snap) { e.auraT = .85; if (hurt(7 * D(), e.p)) chill(1); }
   if (!e.p2 && hpK < .5) { e.p2 = true; ff2Phase2(e); }
   if (e.ev2 === 0) deepTick(e, dt, hpK); else if (e.ev2 === 1) lightlessTick(e, dt, hpK); else nightTick(e, dt, hpK);
   if (e.st === 'idle' && e.t <= 0) { const m = e.moves[e.i++ % e.moves.length]; ff2Move(e, m, hpK); }
@@ -4483,7 +4578,11 @@ function ff2Move(e, m, hpK) {
   const low = hpK < .5;
   if (m === 'summon') { if (aliveCount() < 9) FF2_SUMMON[e.ev2].forEach(t => spawn(t)); e.st = 'idle'; e.t = 2.2; audio.warn(); return; }
   if (e.ev2 === 0) {
-    if (m === 'arc') { e.st = 'arc'; e.t = 2.6; e.arcA = Math.atan2(P.pos.z, P.pos.x) + rnd(-1, 1); e.arcFrom = new THREE.Vector3(Math.cos(e.arcA) * 22, 0, Math.sin(e.arcA) * 22); e.arcTo = new THREE.Vector3(-e.arcFrom.x * .6 + P.pos.x * .4, 0, -e.arcFrom.z * .6 + P.pos.z * .4); e.didHit = false; audio.warn(); }
+    if (m === 'bite') { e.st = 'bite'; e.c = low ? 3 : 2; e.bPh = 0; e.bT = 0; e.bFrom = null; audio.warn(); }
+    if (m === 'laser') { e.st = 'laser'; e.lPh = 0; e.lT = 0; e.lFrom = null; audio.laserCharge && audio.laserCharge(); }
+    if (m === 'roar') { e.st = 'roar'; e.rT = 0; e.rOn = false; e.rAt = null; }
+    if (m === 'dive') { e.st = 'dive'; e.dPh = 0; e.dT = 0; e.c = low ? 2 : 1; e.dHit = false; e.dAt = null; }
+    if (m === 'arc') { e.st = 'arc'; e.t = 2.4; e.arcA = Math.atan2(P.pos.z, P.pos.x) + rnd(-1, 1); e.arcFrom = new THREE.Vector3(Math.cos(e.arcA) * 22, 0, Math.sin(e.arcA) * 22); e.arcTo = new THREE.Vector3(-e.arcFrom.x * .6 + P.pos.x * .4, 0, -e.arcFrom.z * .6 + P.pos.z * .4); e.didHit = false; audio.warn(); }
     if (m === 'breach') { e.st = 'breach'; e.c = low ? 3 : 2; e.t = .2; }
     if (m === 'undertow') { e.st = 'undertow'; e.t = 5; undertow(e); }
     if (m === 'pressure') { e.st = 'pressure'; e.t = 3.4; pressureRing(e); audio.warn(); }
@@ -4500,67 +4599,150 @@ function ff2Move(e, m, hpK) {
   }
 }
 function ff2Phase2(e) {
-  if (e.ev2 === 0) { attackName('THE ICE BREAKS'); breakIce(); }
+  if (e.ev2 === 0) { attackName('THE DEEP RAGES'); audio.slam(); addTrauma(.7); e.st = 'roar'; e.rT = 0; e.rOn = false; e.rAt = null; }
   if (e.ev2 === 1) { attackName('THE DARK HUNTS'); ff2.lamps.forEach(L => { L.lit = false; }); audio.slam(); e.st = 'idle'; e.t = 1.5; }
   if (e.ev2 === 2) { attackName('THE CROWN DIMS'); ff2.pylons.forEach(q => darkPylon(q)); e.crownUp = true; audio.bell(); }
 }
 
 /* --- The Deep --- */
 function deepBody(e, dt) {
-  // the head leads; every segment follows the path the head took
-  const p = e.parts, h = e.head; p.hist.unshift(h.clone()); if (p.hist.length > 90) p.hist.pop();
-  let idx = 0;
+  // the head leads; every segment follows the path the head took, with a swimming wave down the body
+  const p = e.parts, h = e.head; p.hist.unshift(h.clone()); if (p.hist.length > 140) p.hist.pop();
+  e.o.position.set(e.p.x, 0, e.p.z); e.o.rotation.set(0, 0, 0);
+  e.swimT = (e.swimT || 0) + dt * 6;
+  let want = 0;
   p.segs.forEach((g, i) => {
-    const want = i * 2.1; let acc = 0, j = 0;
+    if (i) want += Math.max(.75, 1.25 * (g.userData.s + p.segs[i - 1].userData.s) * .5 * (i === 1 ? 1.5 : 1)); let acc = 0, j = 0;
     while (j < p.hist.length - 1 && acc < want) { acc += p.hist[j].distanceTo(p.hist[j + 1]); j++; }
     const q = p.hist[Math.min(j, p.hist.length - 1)], nx = p.hist[Math.max(j - 1, 0)];
-    g.position.set(q.x - e.p.x, q.y, q.z - e.p.z); v1.copy(nx).sub(q); if (v1.lengthSq() > 1e-4) g.lookAt(v2.copy(g.position).add(v1)); idx = j;
+    const wv = Math.sin(e.swimT - i * .6) * .25 * Math.min(1, i / 3);
+    g.position.set(q.x - e.p.x + wv, q.y, q.z - e.p.z);
+    if (i === 0 && e.look) g.lookAt(e.look); else { v1.copy(nx).sub(q); if (v1.lengthSq() > 1e-4) g.lookAt(v2.set(nx.x + wv, nx.y, nx.z).add(v1)); else if (i === 0) g.lookAt(v2.set(q.x + Math.sin(e.yaw || 0), q.y, q.z + Math.cos(e.yaw || 0))); }
+    g.userData.w = q;
   });
-  // shadow and gill lights on the ice show where it swims
-  const under = h.y < -1.5; p.shadow.material.opacity = under ? .5 : .15; p.shadow.position.set(h.x - e.p.x, .02, h.z - e.p.z);
-  v1.set(h.x - (p.hist[6] || h).x, 0, h.z - (p.hist[6] || h).z); p.shadow.rotation.z = Math.atan2(v1.x, v1.z);
-  p.gills.forEach((m, i) => { const q = p.hist[Math.min(i * 4 + 2, p.hist.length - 1)] || h; m.position.set(q.x - e.p.x + Math.sin(i) * .8, .025, q.z - e.p.z + Math.cos(i) * .8); m.visible = q.y < -1; m.material.opacity = .4 + Math.sin(G.t * 4 + i) * .25; });
-  if (p.jaw) p.jaw.rotation.x = (e.jaw || 0) * .7;
+  if (p.fins) p.fins.forEach(({ f, sd }) => { f.rotation.z = sd * (-.5 + Math.sin(e.swimT * .7) * .35); });
+  if (p.tail) p.tail.rotation.z = Math.sin(e.swimT * .9) * .4;
+  const under = h.y < -1.5; p.shadow.material.opacity = under ? .45 : .12; p.shadow.position.set(h.x - e.p.x, .02, h.z - e.p.z);
+  v1.set(h.x - (p.hist[8] || h).x, 0, h.z - (p.hist[8] || h).z); p.shadow.rotation.z = Math.atan2(v1.x, v1.z);
+  p.gills.forEach((m, i) => { const q = p.hist[Math.min(i * 6 + 3, p.hist.length - 1)] || h; m.position.set(q.x - e.p.x, .025, q.z - e.p.z); m.visible = q.y < -.8; m.material.opacity = .35 + Math.sin(G.t * 4 + i) * .2; });
+  if (p.jaw) p.jaw.rotation.x = (e.jaw || 0) * .75;
+  p.gm.color.setRGB(.35 + (e.glow || 0) * 1.5, 1.4 + (e.glow || 0), 2.4);
 }
+// the point of the body you can hit: the closest part to you that is above the ice (its back ridge counts while it swims)
+function deepTarget(e) {
+  let best = null, bd = 1e9;
+  for (const g of e.parts.segs) { const q = g.userData.w; if (!q || q.y < -1.3) continue; const d = Math.hypot(q.x - P.pos.x, q.z - P.pos.z) + Math.max(0, q.y - P.pos.y - 3) * .5; if (d < bd) { bd = d; best = q; } }
+  if (!best) { e.under = true; return; }
+  e.under = false; e.p.set(best.x, 0, best.z); e.cy = Math.max(.7, best.y); e.shallow = best.y < .2;
+}
+const deepMouth = (e, out) => { const g = e.parts.segs[0]; g.updateMatrixWorld(); return out.set(0, -.15, 2.6).applyMatrix4(g.matrixWorld); };
 function deepTick(e, dt, hpK) {
-  const h = e.head;
-  // it is always hittable: under the ice its back ridge cuts through the surface like fins, and hits there do less
-  e.p.set(h.x, 0, h.z); e.under = false; e.cy = Math.max(1.2, h.y);
+  const h = e.head, low = hpK < .5, pd = Math.hypot(P.pos.x - h.x, P.pos.z - h.z);
+  e.look = null; e.jaw = lerp(e.jaw || 0, 0, clamp(dt * 4, 0, 1)); e.glow = Math.max(0, (e.glow || 0) - dt * 2);
+  const mouthO = e.parts.mouth.material;
+  mouthO.opacity = lerp(mouthO.opacity, 0, clamp(dt * 3, 0, 1));
   if (e.st === 'swim' || e.st === 'idle') {
-    e.sw += dt * .45; const r = 14 + Math.sin(e.sw * 1.3) * 6, tx = Math.cos(e.sw) * r, tz = Math.sin(e.sw * 1.15) * r;
-    h.x = lerp(h.x, tx, clamp(dt * 1.5, 0, 1)); h.z = lerp(h.z, tz, clamp(dt * 1.5, 0, 1)); h.y = lerp(h.y, -1.4, clamp(dt * 3, 0, 1));
+    // circles the arena just under the ice, its back breaking the surface
+    e.sw += dt * .5; const r = 13 + Math.sin(e.sw * 1.3) * 5, tx = Math.cos(e.sw) * r, tz = Math.sin(e.sw * 1.15) * r;
+    h.x = lerp(h.x, tx, clamp(dt * 1.6, 0, 1)); h.z = lerp(h.z, tz, clamp(dt * 1.6, 0, 1)); h.y = lerp(h.y, -.75 + Math.sin(e.sw * 3) * .25, clamp(dt * 3, 0, 1));
     if (e.st === 'swim' && e.t <= 0) { e.st = 'idle'; e.t = 0; }
-    if (Math.random() < dt * 3) fx.spark(v1.set(h.x, .1, h.z), 2, CHILLC, 2, .1, -2, .6);
-  } else if (e.st === 'arc') {
-    // porpoise: it bursts out of the ice in a long arc and dives back in. This is when you can hit it.
-    const k = 1 - e.t / 2.6; h.lerpVectors(e.arcFrom, e.arcTo, k); h.y = Math.sin(k * Math.PI) * 7 - 2;
-    if (k > .08 && k < .12 && !e.splash1) { e.splash1 = true; audio.crack(); fx.burst(v1.set(h.x, .3, h.z), 26, CHILLC, 12, .26, UPV); fx.ring(v1, .5, 5, .4, CHILLC); floorShock(v1, .6); }
-    if (!e.didHit && h.y > 0 && Math.hypot(P.pos.x - h.x, P.pos.z - h.z) < 3 && Math.abs(P.pos.y + 1 - h.y) < 3) { e.didHit = true; hurt(18 * D(), h); }
-    if (e.t <= 0) { e.splash1 = false; e.st = 'swim'; e.t = 1.4; fx.burst(v1.set(h.x, .3, h.z), 20, CHILLC, 10, .24, UPV); audio.crack(); }
-  } else if (e.st === 'breach') {
-    if (e.t <= 0 && !e.brT) {
-      // cracks race across the ice toward one point, then it bursts up there
-      const tx = clamp(P.pos.x + P.vel.x * .5, -30, 30), tz = clamp(P.pos.z + P.vel.z * .5, -30, 30), T = new THREE.Vector3(tx, 0, tz);
-      e.brT = T; e.brK = 0; audio.groan();
-      const lines = [0, 1, 2].map(i => { const a = rnd(6.283) + i * 2.1, from = T.clone().add(new THREE.Vector3(Math.cos(a) * 15, 0, Math.sin(a) * 15)); const m = new THREE.Mesh(new THREE.PlaneGeometry(1, .22), new THREE.MeshBasicMaterial({ color: new THREE.Color(.6, 1.6, 2.8), transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); m.position.y = .03; scene.add(m); return { from, m }; });
-      const ring = new THREE.Mesh(RING_G, flatMat(.5)); ring.rotation.x = -Math.PI / 2; ring.position.set(tx, .05, tz); ring.scale.setScalar(4.5); scene.add(ring);
-      let TT = 0;
-      hazards.push({ up(d2) { TT += d2; const k = clamp(TT / 1.1, 0, 1); lines.forEach(l => { const a = l.from, b = v1.copy(a).lerp(T, k); l.m.position.set((a.x + b.x) / 2, .03, (a.z + b.z) / 2); l.m.scale.x = Math.max(a.distanceTo(b), .01); l.m.rotation.set(-Math.PI / 2, 0, -Math.atan2(b.z - a.z, b.x - a.x)); if (Math.random() < .5) fx.spark(b.clone().setY(.1), 1, CHILLC, 3, .08, 4, .4); }); ring.material.opacity = .25 + Math.abs(Math.sin(TT * 14)) * .3; return TT < 1.25 && !e.dead; }, end() { lines.forEach(l => { scene.remove(l.m); l.m.geometry.dispose(); l.m.material.dispose(); }); scene.remove(ring); ring.material.dispose(); } });
-      h.set(tx, -6, tz);
+    if (Math.random() < dt * 6) fx.spark(v1.set(h.x, .1, h.z), 2, CHILLC, 2, .1, -2, .6);
+  } else if (e.st === 'bite') {
+    // rises beside you, rears back with the jaw open, then lunges and snaps
+    e.bT = (e.bT || 0) + dt;
+    if (e.bPh === 0) { // surface near you
+      if (!e.bFrom) { const a = Math.atan2(P.pos.z, P.pos.x) + rnd(-1.2, 1.2), r = Math.max(7, Math.min(pd, 11)); e.bFrom = new THREE.Vector3(P.pos.x + Math.cos(a + Math.PI) * r * .2 + Math.cos(a) * 3, 0, P.pos.z + Math.sin(a) * 3); }
+      h.x = lerp(h.x, e.bFrom.x, clamp(dt * 3, 0, 1)); h.z = lerp(h.z, e.bFrom.z, clamp(dt * 3, 0, 1)); h.y = lerp(h.y, 3.2, clamp(dt * 3.5, 0, 1));
+      e.look = v3.set(P.pos.x, 1.6, P.pos.z); e.jaw = Math.min(1, e.bT * 1.6);
+      if (e.bT > .75) { e.bPh = 1; e.bT = 0; e.bDir = new THREE.Vector3(P.pos.x - h.x, 0, P.pos.z - h.z).normalize(); e.didHit = false; audio.dash(); }
+    } else if (e.bPh === 1) { // lunge
+      h.addScaledVector(e.bDir, dt * 26); h.y = lerp(h.y, 1.4, clamp(dt * 8, 0, 1)); e.jaw = e.bT < .14 ? 1 : 0; e.look = v3.copy(h).addScaledVector(e.bDir, 4);
+      if (!e.didHit && e.bT > .1 && Math.hypot(P.pos.x - h.x, P.pos.z - h.z) < 3.4 && P.pos.y < 3.5) { e.didHit = true; if (hurt(22 * D(), h)) { P.vel.addScaledVector(e.bDir, 12); addTrauma(.4); } }
+      if (e.bT > .32) { e.bPh = 2; e.bT = 0; audio.crack(); fx.burst(v1.copy(h).setY(1), 10, CHILLC, 6, .14); }
+    } else { h.y = lerp(h.y, -.8, clamp(dt * 2.5, 0, 1)); if (e.bT > .7) { e.c--; e.bFrom = null; e.bPh = 0; e.bT = 0; if (e.c <= 0) { e.st = 'swim'; e.t = 1.1; } } }
+  } else if (e.st === 'laser') {
+    // swims to the edge, rears up out of the ice, charges in its throat, then sweeps a freezing beam across the ice
+    e.lT = (e.lT || 0) + dt; const B = e.parts.beam, C = e.parts.beamCore;
+    if (e.lPh === 0) {
+      if (!e.lFrom) { const a = Math.atan2(P.pos.z, P.pos.x) + Math.PI + rnd(-.6, .6); e.lFrom = new THREE.Vector3(Math.cos(a) * (ARENA - 7), 0, Math.sin(a) * (ARENA - 7)); }
+      h.x = lerp(h.x, e.lFrom.x, clamp(dt * 2.5, 0, 1)); h.z = lerp(h.z, e.lFrom.z, clamp(dt * 2.5, 0, 1)); h.y = lerp(h.y, 6.5, clamp(dt * 2.2, 0, 1));
+      e.look = v3.set(P.pos.x, 1, P.pos.z); e.jaw = Math.min(1, e.lT); e.glow = 1; mouthO.opacity = Math.min(1, e.lT * .7); e.parts.mouth.scale.set(.5, .3, .9).multiplyScalar(1 + e.lT * .6);
+      if (Math.random() < .6) fx.spark(deepMouth(e, v1), 2, CHILLC, 2.5, .1, -1, .4);
+      if (e.lT > 1.6) { e.lPh = 1; e.lT = 0; e.lA = Math.atan2(P.pos.z - h.z, P.pos.x - h.x) - (low ? .9 : .7) * (e.lSide = Math.random() < .5 ? 1 : -1); audio.laser(true); addTrauma(.3); }
+    } else if (e.lPh === 1) {
+      const span = low ? 1.8 : 1.4, dur = low ? 2.6 : 2.2, a = e.lA + e.lSide * span * Math.min(1, e.lT / dur);
+      const o = deepMouth(e, new THREE.Vector3()), to = v2.set(h.x + Math.cos(a) * 60, 0, h.z + Math.sin(a) * 60), dir = v3.copy(to).sub(o).normalize();
+      // the beam hits the ice ~1 m high all the way across: jump it, dash through it, or be outside its sweep
+      let t = 70; if (dir.y < -.01) t = Math.min(t, (o.y - .9) / -dir.y);
+      const end = o.clone().addScaledVector(dir, t), flat = end.clone(); flat.y = .9; const L2 = 70;
+      const seg = flat.clone().sub(end); const tail = end.clone().addScaledVector(v2.set(Math.cos(a), 0, Math.sin(a)), L2);
+      e.look = end;
+      const show = (m, w, A, Bp) => { const d = Bp.distanceTo(A); m.visible = true; m.position.copy(A).lerp(Bp, .5); m.scale.set(w, d, w); m.quaternion.setFromUnitVectors(UPV, v1.copy(Bp).sub(A).normalize()); };
+      show(B, .55 + Math.sin(G.t * 40) * .08, o, end); show(C, .18, o, end);
+      if (!e.lBeam2) { e.lBeam2 = B.clone(); arena.add(e.lBeam2); e.lCore2 = C.clone(); arena.add(e.lCore2); DEEP_BEAMS.push(e.lBeam2, e.lCore2); }
+      show(e.lBeam2, .55, end, tail); show(e.lCore2, .16, end, tail);
+      if (Math.random() < .7) { fx.spark(end.clone().setY(.2), 3, CHILLC, 6, .1, 3, .4); }
+      // hit test against both parts of the beam
+      const pp = v1.set(P.pos.x, P.pos.y + .9, P.pos.z), near = (A, Bp) => { const ab = v2.copy(Bp).sub(A), t2 = clamp(v3.copy(pp).sub(A).dot(ab) / ab.lengthSq(), 0, 1); return A.clone().addScaledVector(ab, t2).distanceTo(pp); };
+      if ((near(o, end) < 1.1 || near(end, tail) < 1.1) && (e.lHitT || 0) <= 0) { if (hurt(12 * D(), end)) { chill(1.6); e.lHitT = .45; G.deepWet = true; } }
+      e.lHitT = (e.lHitT || 0) - dt;
+      e.jaw = 1; e.glow = 1; mouthO.opacity = 1;
+      if (e.lT > dur) { e.lPh = 2; e.lT = 0; audio.laser(false); }
+    } else {
+      B.visible = C.visible = false; if (e.lBeam2) { e.lBeam2.visible = e.lCore2.visible = false; }
+      h.y = lerp(h.y, -1, clamp(dt * 2, 0, 1)); if (e.lT > .9) { e.lFrom = null; e.st = 'swim'; e.t = 1; }
     }
-    if (e.brT) {
-      e.brK += dt;
-      if (e.brK > 1.1 && !e.brUp) {
-        e.brUp = true; const T = e.brT; audio.slam(); addTrauma(.55); floorShock(T, 1.3); fx.burst(v1.set(T.x, .5, T.z), 50, CHILLC, 16, .34, UPV); fx.spark(v1, 60, SNOWC, 12, .14, 8, 1); fx.ring(T, .5, 6, .4, CHILLC);
-        if (Math.hypot(P.pos.x - T.x, P.pos.z - T.z) < 4.6 && P.pos.y < 3.5) { if (hurt(24 * D(), T)) chill(1.2); } else G.breachDodge++;
+  } else if (e.st === 'roar') {
+    // rears up near the middle and roars: the cold slows you and the ice shocks in quick pulses. Get far away or get above it.
+    e.rT = (e.rT || 0) + dt;
+    if (!e.rAt) { const a = rnd(6.283); e.rAt = new THREE.Vector3(Math.cos(a) * 6, 0, Math.sin(a) * 6); }
+    h.x = lerp(h.x, e.rAt.x, clamp(dt * 2.5, 0, 1)); h.z = lerp(h.z, e.rAt.z, clamp(dt * 2.5, 0, 1)); h.y = lerp(h.y, e.rT < 1 ? 4.5 + e.rT * 2 : 6.5, clamp(dt * 3, 0, 1));
+    e.look = v3.set(P.pos.x, 10, P.pos.z); e.jaw = e.rT > .9 ? 1 : e.rT * .6;
+    if (e.rT > .9 && !e.rOn) { e.rOn = true; e.rP = 0; e.rNext = 0; audio.slam(); audio.groan(); addTrauma(.6); fx.ring(v1.set(h.x, .2, h.z), 1, 22, .7, CHILLC); }
+    if (e.rOn) {
+      const R = 15; e.rNext -= dt;
+      if (e.rNext <= 0 && e.rP < (low ? 6 : 4)) { e.rP++; e.rNext = .38; fx.ring(v1.set(h.x, .15, h.z), 1, R, .35, WHITE); fx.ring(v1, .5, R * .7, .3, CHILLC); floorShock(v1, .5); audio.zap();
+        if (pd < R && P.pos.y < 2.5 && hurt(5 * D(), h)) { P.inv = .1; } }
+      if (pd < R + 3) P.slowMove = Math.max(P.slowMove, .3);
+      if (e.rT > .9 + (low ? 2.4 : 1.6)) { e.rOn = false; e.rAt = null; e.rT = 0; e.st = 'swim'; e.t = 1.2; }
+    }
+  } else if (e.st === 'dive') {
+    // dives through the ice (leaving a hole), races under you, bursts up through the ice (another hole),
+    // flies high, then dive-bombs down onto where you are standing (and a third hole where it lands)
+    e.dT = (e.dT || 0) + dt;
+    if (e.dPh === 0) { // dive down where it is
+      h.y = lerp(h.y, 2.5, clamp(dt * 4, 0, 1));
+      if (e.dT > .45) { iceHole(h.x, h.z, 3); h.y = -6; e.dPh = 1; e.dT = 0; addTrauma(.3); }
+    } else if (e.dPh === 1) { // under: cracks race to a point near you
+      if (!e.dAt) { e.dAt = new THREE.Vector3(P.pos.x + P.vel.x * .4, 0, P.pos.z + P.vel.z * .4); const q = Math.hypot(e.dAt.x, e.dAt.z); if (q > ARENA - 5) e.dAt.multiplyScalar((ARENA - 5) / q); e.dRing = new THREE.Mesh(RING_G, flatMat(.5)); e.dRing.rotation.x = -Math.PI / 2; e.dRing.position.set(e.dAt.x, .06, e.dAt.z); e.dRing.scale.setScalar(4); scene.add(e.dRing); audio.groan(); }
+      h.x = lerp(h.x, e.dAt.x, clamp(dt * 3, 0, 1)); h.z = lerp(h.z, e.dAt.z, clamp(dt * 3, 0, 1)); h.y = -6;
+      e.dRing.material.opacity = .25 + Math.abs(Math.sin(e.dT * 14)) * .35; if (Math.random() < .5) fx.spark(v1.set(e.dAt.x + rnd(-2, 2), .1, e.dAt.z + rnd(-2, 2)), 1, CHILLC, 3, .08, 4, .4);
+      if (e.dT > (low ? .85 : 1.1)) { scene.remove(e.dRing); e.dRing.material.dispose(); e.dRing = null; e.dPh = 2; e.dT = 0; h.set(e.dAt.x, -1, e.dAt.z); e.parts.hist.length = 0;
+        iceHole(e.dAt.x, e.dAt.z, 3.4); audio.slam(); addTrauma(.6); floorShock(e.dAt, 1.2); fx.ring(e.dAt, .5, 6, .4, CHILLC);
+        if (Math.hypot(P.pos.x - e.dAt.x, P.pos.z - e.dAt.z) < 4.2 && P.pos.y < 3) { if (hurt(24 * D(), e.dAt)) { chill(1.2); P.vel.y = 12; } } else G.breachDodge++;
         if (G.breachDodge >= 10 && evOk() && !ev2.dodge10) { ev2.dodge10 = true; ev2Check(); }
-      }
-      if (e.brUp) { h.y = lerp(h.y, 6.5, clamp(dt * 7, 0, 1)); e.jaw = .5 + Math.sin(G.t * 6) * .3; }
-      if (e.brK > 1.1 + 2.4) { e.brT = null; e.brUp = false; e.c--; e.jaw = 0; fx.burst(v1.set(h.x, .3, h.z), 18, CHILLC, 9, .24, UPV); if (e.c <= 0) { e.st = 'swim'; e.t = 1.2; } else { e.t = .3; } }
+        e.dUp = new THREE.Vector3(e.dAt.x, 15, e.dAt.z); e.dAt = null; }
+    } else if (e.dPh === 2) { // flies up high, turning toward you
+      h.lerp(e.dUp, clamp(dt * 3.2, 0, 1)); e.jaw = .6; e.look = v3.set(P.pos.x, 0, P.pos.z);
+      if (e.dT > .9) { e.dPh = 3; e.dT = 0; e.dBomb = new THREE.Vector3(P.pos.x, 0, P.pos.z); const q = Math.hypot(e.dBomb.x, e.dBomb.z); if (q > ARENA - 4) e.dBomb.multiplyScalar((ARENA - 4) / q);
+        e.dRing = new THREE.Mesh(RING_G, flatMat(.6)); e.dRing.rotation.x = -Math.PI / 2; e.dRing.position.set(e.dBomb.x, .06, e.dBomb.z); e.dRing.scale.setScalar(4.5); scene.add(e.dRing); audio.warn(); }
+    } else if (e.dPh === 3) { // hangs for a moment, then slams down
+      const k = e.dT / (low ? .55 : .7); e.look = v3.copy(e.dBomb); if (e.dRing) e.dRing.material.opacity = .3 + Math.abs(Math.sin(e.dT * 18)) * .4;
+      if (k < 1) { h.y = lerp(h.y, 17, clamp(dt * 2, 0, 1)); }
+      else { h.lerp(v1.copy(e.dBomb).setY(-3), clamp(dt * 9, 0, 1));
+        if (h.y < .5 && !e.dHit) { e.dHit = true; if (e.dRing) { scene.remove(e.dRing); e.dRing.material.dispose(); e.dRing = null; } iceHole(e.dBomb.x, e.dBomb.z, 3.6); audio.slam(); addTrauma(.8); floorShock(e.dBomb, 1.5); fx.ring(e.dBomb, .5, 8, .45, CHILLC);
+          const dd = Math.hypot(P.pos.x - e.dBomb.x, P.pos.z - e.dBomb.z); if (dd < 5 && P.pos.y < 4) { if (hurt(28 * D(), e.dBomb)) { chill(1.4); v1.set(P.pos.x - e.dBomb.x, 0, P.pos.z - e.dBomb.z).normalize(); P.vel.addScaledVector(v1, 14); P.vel.y = 10; } } else G.breachDodge++; } }
+      if (e.dHit && e.dT > 1.6) { e.dHit = false; e.c--; if (e.c > 0) { e.dPh = 1; e.dT = 0; } else { e.st = 'swim'; e.t = 1.2; h.y = -2; } }
     }
-  } else if (e.st === 'undertow') { e.sw += dt * 1.3; h.set(G.tow.x + Math.cos(e.sw) * 4, -5, G.tow.z + Math.sin(e.sw) * 4); if (e.t <= 0) { e.st = 'swim'; e.t = 1; } }
-  else if (e.st === 'pressure') { h.y = lerp(h.y, -1.4, clamp(dt * 3, 0, 1)); if (e.t <= 0) { e.st = 'swim'; e.t = 1; } }
+  } else if (e.st === 'arc') {
+    // porpoise: it bursts out of the ice in a long arc and dives back in, leaving a hole at each end
+    const k = 1 - e.t / 2.4; h.lerpVectors(e.arcFrom, e.arcTo, k); h.y = Math.sin(k * Math.PI) * 8 - 2;
+    if (k > .08 && !e.splash1) { e.splash1 = true; iceHole(h.x, h.z, 2.8, 11); }
+    if (!e.didHit && h.y > 0 && Math.hypot(P.pos.x - h.x, P.pos.z - h.z) < 3 && Math.abs(P.pos.y + 1 - h.y) < 3) { e.didHit = true; hurt(18 * D(), h); }
+    if (e.t <= 0) { e.splash1 = false; e.st = 'swim'; e.t = 1.4; iceHole(h.x, h.z, 2.8, 11); }
+  } else if (e.st === 'under') { h.y = -6; if (e.t <= 0) { e.st = 'swim'; e.t = 1; } }
   deepBody(e, dt);
+  deepTarget(e);
 }
 function undertow(e) {
   // the floor groans and tilts, and you slide toward a hole: jump or dash to stay clear
@@ -4786,8 +4968,8 @@ const EV2_DEF = {
   thinice: { name: 'THIN ICE', area: 'FROZEN SEA', rew: [25, 40, 60, 90], items: ['midnight'], goals: [
     ['Clear the Frozen Sea, chapters 1 to 4', () => ev2.reach >= 5],
     ['Freeze 20 enemies with Frostbitten Hold', () => ev2.frozen >= 20, () => `${Math.min(ev2.frozen, 20)} / 20`],
-    ['Dodge 10 of The Deep\'s Breaches in one fight', () => ev2.dodge10],
-    ['Beat The Deep without touching the water once the ice breaks', () => ev2.dry],
+    ['Dodge 10 of The Deep\'s breaches and dive bombs in one fight', () => ev2.dodge10],
+    ['Beat The Deep without getting hit by its Abyssal Beam', () => ev2.dry],
     [`Beat The Deep in under ${FF2_TIME[0]} seconds`, () => !!ev2.bossT[0] && ev2.bossT[0] <= FF2_TIME[0], () => (ev2.bossT[0] ? `Best: ${Math.ceil(ev2.bossT[0])}s` : '')]] },
   lightbringer: { name: 'LIGHTBRINGER', area: 'ICE CAVES', rew: [25, 40, 60, 90], items: ['lantern', 'lanternc'], goals: [
     ['Drop through the hole into the caves', () => ev2.drop],
@@ -5374,20 +5556,39 @@ function landmarks(k, W, cave) {
       for (let i = 0; i < 3; i++) { const lg = new THREE.Mesh(new THREE.CylinderGeometry(.08, .08, 1, 5), wood); lg.rotation.set(Math.PI / 2, i * 1.05, 0); lg.position.set(p.x, .12, p.z); arena.add(lg); }
       const ember = new THREE.Mesh(DISC_G, poolDisc(new THREE.Color(1.4, .5, .15), .5)); ember.rotation.x = -Math.PI / 2; ember.position.set(p.x, .03, p.z); ember.scale.setScalar(1.3); arena.add(ember); }
     // lantern posts along both sides of the first two stretches, warm light against the blue
-    const post = (x, z) => { const g2 = new THREE.Group(); g2.position.set(x, 0, z); arena.add(g2); const pl = new THREE.Mesh(new THREE.CylinderGeometry(.07, .09, 2.6, 6), wood); pl.position.y = 1.3; g2.add(pl);
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(.6, .06, .06), wood); arm.position.set(.25, 2.5, 0); g2.add(arm); const core = new THREE.Group(); core.position.set(.5, 2.12, 0); makeLantern(core, 7); g2.add(core); core.userData.f.material.color.copy(LAMPC);
-      const pool = new THREE.Mesh(DISC_G, poolDisc(new THREE.Color(1.3, .85, .4), .55)); pool.rotation.x = -Math.PI / 2; pool.position.set(.5, .025, 0); pool.scale.setScalar(2.6); g2.add(pool); g2.rotation.y = rnd(6.283); };
-    for (const [i, j] of [[0, 1], [1, 2]]) { const a2 = N[i], b2 = N[j], L2 = Math.hypot(b2.x - a2.x, b2.z - a2.z), ux = (b2.x - a2.x) / L2, uz = (b2.z - a2.z) / L2; for (let t2 = a2.r + 1; t2 < L2 - b2.r; t2 += 7) for (const sd of [-1, 1]) post(a2.x + ux * t2 - uz * sd * (FF2_CORR - .5), a2.z + uz * t2 + ux * sd * (FF2_CORR - .5)); }
-    // the skeleton of something huge, frozen across the path
-    const a = mid(2, 3), ang = dirOf(2, 3), sk = new THREE.Group(); sk.position.set(a.x, 0, a.z); sk.rotation.y = ang; arena.add(sk);
-    const spine = new THREE.Mesh(new THREE.CylinderGeometry(.45, .3, 30, 7), boneMat); spine.rotation.x = Math.PI / 2; spine.position.y = 8.5; sk.add(spine);
-    for (let i = 0; i < 8; i++) { const z = -12 + i * 3.4, s = 1 - Math.abs(i - 3.5) * .08, rib = new THREE.Mesh(new THREE.TorusGeometry(7.6 * s, .32, 6, 18, Math.PI), boneMat); rib.position.set(0, 8.5 - 7.6 * s + .2, z); rib.rotation.z = 0; rib.scale.y = 1.15; sk.add(rib); }
-    const skull = new THREE.Mesh(new THREE.DodecahedronGeometry(3, 0), boneMat); skull.scale.set(1, .7, 1.6); skull.position.set(0, 2, 17); sk.add(skull);
-    // another wreck, half swallowed by the ice beside the path
-    const w = new THREE.Group(); w.position.set(N[4].x + 18, (G.terrain ? G.terrain(N[4].x + 18, N[4].z + 6) : 0) - 1.2, N[4].z + 6); w.rotation.set(.25, .8, .2); arena.add(w);
-    const hull = new THREE.Mesh(new THREE.BoxGeometry(5, 3.5, 15), stoneMat); hull.position.y = .2; w.add(hull);
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(.2, .28, 16, 6), stoneMat); mast.position.y = 8; w.add(mast);
-    const sail = new THREE.Mesh(new THREE.PlaneGeometry(6, 7), iceMat); sail.position.set(0, 10, .2); sail.rotation.y = Math.PI / 2; w.add(sail);
+    // (all posts are instanced: one draw call per part, however many posts there are)
+    const posts = [];
+    for (const [i, j] of [[0, 1], [1, 2]]) { const a2 = N[i], b2 = N[j], L2 = Math.hypot(b2.x - a2.x, b2.z - a2.z), ux = (b2.x - a2.x) / L2, uz = (b2.z - a2.z) / L2; for (let t2 = a2.r + 1; t2 < L2 - b2.r; t2 += 7) for (const sd of [-1, 1]) posts.push({ x: a2.x + ux * t2 - uz * sd * (FF2_CORR - .5), z: a2.z + uz * t2 + ux * sd * (FF2_CORR - .5), a: Math.atan2(-ux * sd, -uz * sd) + rnd(-.4, .4) }); }
+    const lampGlow = new THREE.MeshBasicMaterial({ color: LAMPC.clone() });
+    const parts2 = [[new THREE.CylinderGeometry(.07, .09, 2.6, 6), wood, [0, 1.3, 0], [1, 1, 1]], [new THREE.BoxGeometry(.6, .06, .06), wood, [.25, 2.5, 0], [1, 1, 1]], [new THREE.CylinderGeometry(.2, .2, .36, 6, 1, true), new THREE.MeshStandardMaterial({ color: 0x23262e, metalness: .8, roughness: .4, flatShading: true, side: THREE.DoubleSide }), [.5, 2.15, 0], [1, 1, 1]], [new THREE.ConeGeometry(.24, .18, 6), new THREE.MeshStandardMaterial({ color: 0x8a6430, metalness: 1, roughness: .3, flatShading: true }), [.5, 2.42, 0], [1, 1, 1]], [GEO.ico, lampGlow, [.5, 2.15, 0], [.13, .17, .13]], [DISC_G, poolDisc(new THREE.Color(1.3, .85, .4), .55), [.5, .025, 0], [2.6, 2.6, 2.6], true]];
+    for (const [geo, mat, off, sc, flatDisc] of parts2) { const im = new THREE.InstancedMesh(geo, mat, posts.length); posts.forEach((q, n) => { const ca = Math.cos(q.a), sa = Math.sin(q.a); QE.setFromEuler(new THREE.Euler(flatDisc ? -Math.PI / 2 : 0, q.a, 0, 'YXZ')); MM.compose(v1.set(q.x + off[0] * ca + off[2] * sa, off[1], q.z - off[0] * sa + off[2] * ca), QE, v2.set(...sc)); im.setMatrixAt(n, MM); }); im.frustumCulled = false; arena.add(im); }
+    // the skeleton of a sea serpent frozen into the ice: its spine breaks the surface in great arches over the path,
+    // ribs hang from each arch, and its long skull lies at the end with its jaws open, ice growing over the bones
+    { const a = N[2], b = N[3], ang = dirOf(2, 3), L = Math.hypot(b.x - a.x, b.z - a.z), sk = new THREE.Group(); sk.position.set(a.x, 0, a.z); sk.rotation.y = ang; arena.add(sk);
+      const len = L + 10, spineY = t => Math.sin(t * Math.PI * 2.5) * 7.5 - 1.2, spineX = t => Math.sin(t * Math.PI * 1.3) * 2.2;
+      const VB = [], SP = [], IC = [], RG = [];
+      for (let i = 0; i <= 46; i++) { const t = i / 46, z = -5 + t * len, y = spineY(t), x = spineX(t); if (y < 1) continue; const sc = 1 - t * .45;
+        VB.push([x, y, z, .9 * sc, .75 * sc, .55, Math.cos(t * Math.PI * 2.5) * .9, 0]); SP.push([x, y + .9 * sc, z, .22 * sc / .5, 1.4 * sc, .22 * sc / .5, -.5, 0]);
+        if (i % 2 === 0 && y > 3) { const R = Math.min(2.4 * sc, y * .55); for (const sd of [-1, 1]) { const rib = new THREE.Mesh(new THREE.TorusGeometry(R, .13 * sc, 4, 10, Math.PI * .62), boneMat); rib.position.set(x, y - R, z); rib.rotation.z = sd > 0 ? -Math.PI * .12 : Math.PI * .5; sk.add(rib); } }
+        if (i % 5 === 2) IC.push([x + rnd(-.6, .6), y + .9, z, .5, 1.3, .5, rnd(-.4, .4), rnd(-.4, .4)]);
+        if (y > 1 && y < 1.9) RG.push([x, .04, z]); }
+      const instL = (geo, mat, L) => { const im = new THREE.InstancedMesh(geo, mat, L.length); L.forEach((q, n) => { QE.setFromEuler(new THREE.Euler(q[6], 0, q[7])); MM.compose(v1.set(q[0], q[1], q[2]), QE, v2.set(q[3], q[4], q[5])); im.setMatrixAt(n, MM); }); sk.add(im); };
+      instL(GEO.box, boneMat, VB); instL(new THREE.ConeGeometry(.5, 1, 4), boneMat, SP); instL(GEO.octa, iceMat, IC);
+      for (const q of RG) { const ring = new THREE.Mesh(new THREE.RingGeometry(.6, 1.6, 12), snowMat); ring.rotation.x = -Math.PI / 2; ring.position.set(q[0], .04, q[2]); sk.add(ring); }
+      // the skull: long and low, brow ridges, an open jaw lined with teeth, empty eyes with a faint light
+      const sx = 5.5, sz = len - 3, hd = new THREE.Group(); hd.position.set(sx, .3, sz); hd.rotation.set(-.12, -.6, .1); sk.add(hd);
+      const cran = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 2, 5, 4, 1), boneMat); cran.rotation.set(Math.PI / 2, Math.PI / 4, 0); cran.scale.set(1.3, 1, .7); cran.position.set(0, 1.2, 0); hd.add(cran);
+      const snout = new THREE.Mesh(new THREE.CylinderGeometry(.45, 1.2, 4.2, 4, 1), boneMat); snout.rotation.set(Math.PI / 2, Math.PI / 4, 0); snout.scale.set(1.2, 1, .6); snout.position.set(0, 1.05, 4.4); hd.add(snout);
+      const jaw = new THREE.Group(); jaw.position.set(0, .45, 1.2); jaw.rotation.x = .45; hd.add(jaw);
+      for (const sd of [-1, 1]) { const j2 = new THREE.Mesh(GEO.box, boneMat); j2.scale.set(.45, .5, 7.5); j2.position.set(sd * 1.1, 0, 3.2); j2.rotation.y = -sd * .12; jaw.add(j2);
+        for (let t = 0; t < 7; t++) { const up = new THREE.Mesh(new THREE.ConeGeometry(.15, .8 - t * .06, 4), boneMat); up.position.set(sd * (1.05 - t * .07), .55, .8 + t * .9); jaw.add(up); const dn = new THREE.Mesh(new THREE.ConeGeometry(.14, .7 - t * .05, 4), boneMat); dn.rotation.x = Math.PI; dn.position.set(sd * (.95 - t * .1), .5, 2.4 + t * .62); hd.add(dn); }
+        const brow = new THREE.Mesh(GEO.box, boneMat); brow.scale.set(1, .45, 1.9); brow.position.set(sd * 1.05, 2.1, 1.3); brow.rotation.set(.2, sd * .25, 0); hd.add(brow);
+        const eye = new THREE.Mesh(GEO.ico, new THREE.MeshBasicMaterial({ color: new THREE.Color(.25, .7, 1.4) })); eye.scale.setScalar(.28); eye.position.set(sd * 1.05, 1.65, 1.6); hd.add(eye);
+        for (let h = 0; h < 2; h++) { const horn = new THREE.Mesh(new THREE.ConeGeometry(.3, 3 - h, 5), boneMat); horn.position.set(sd * (.8 + h * .4), 2.6, -1.4 - h * .8); horn.rotation.set(-1.1, 0, -sd * .35); hd.add(horn); } }
+      const frost = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), snowMat); frost.scale.set(2.6, .5, 2.2); frost.position.set(sx - .4, .15, sz + .5); sk.add(frost);
+      pillars.push({ x: a.x + Math.sin(ang) * sz + Math.cos(ang) * sx, z: a.z + Math.cos(ang) * sz - Math.sin(ang) * sx, r: 2.6 }); }
+    // another ship, half swallowed by the ice beside the path
+    { const wx = N[4].x + 18, wz = N[4].z + 6; wreck(wx, (G.terrain ? G.terrain(wx, wz) : 0) - 1.4, wz, .8, .22); }
   } else if (k === 1) {
     // a frozen underground lake in the third space
     const lake = new THREE.Mesh(new THREE.CircleGeometry(N[2].r - 1.2, 40), new THREE.MeshStandardMaterial({ color: 0x0a2a48, metalness: .9, roughness: .04, emissive: 0x041828, envMapIntensity: 2.5 })); lake.rotation.x = -Math.PI / 2; lake.position.set(N[2].x, .03, N[2].z); arena.add(lake);
@@ -5397,10 +5598,22 @@ function landmarks(k, W, cave) {
     for (const sd of [-1, 1]) {
       const sx = n4.x + Math.cos(ang) * sd * (n4.r - 1.8), sz = n4.z - Math.sin(ang) * sd * (n4.r - 1.8);
       const g = new THREE.Group(); g.position.set(sx, 0, sz); g.rotation.y = ang + Math.PI / 2 * sd + Math.PI; arena.add(g); pillars.push({ x: sx, z: sz, r: 2.4 });
-      const robe = new THREE.Mesh(new THREE.ConeGeometry(2.6, 10, 7), iceMat); robe.position.y = 5; g.add(robe);
-      const hood = new THREE.Mesh(new THREE.ConeGeometry(1.3, 2.6, 7), iceMat); hood.position.y = 10.6; g.add(hood);
-      const eye = new THREE.Mesh(GEO.octa, new THREE.MeshBasicMaterial({ color: LAMPC.clone().multiplyScalar(.7) })); eye.scale.set(.15, .08, .08); eye.position.set(0, 10.2, 1); g.add(eye);
-      const sw = new THREE.Mesh(new THREE.BoxGeometry(.3, 9, .5), iceMat); sw.position.set(0, 4.5, 2.2); g.add(sw);
+      // a robed knight of ice: layered robe, broad shoulders, a hood with a glowing face, both hands resting on a great sword
+      const robe = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 2.7, 8, 8), iceMat); robe.position.y = 4; g.add(robe);
+      const hem = new THREE.Mesh(new THREE.CylinderGeometry(2.75, 2.95, .6, 8), iceMat); hem.position.y = .3; g.add(hem);
+      const cape = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.9, 7.4, 8, 1, true, Math.PI * .6, Math.PI * .8), iceMat); cape.position.set(0, 4.6, -.2); g.add(cape);
+      const chest = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.3, 2.4, 8), iceMat); chest.position.y = 9; g.add(chest);
+      for (const s2 of [-1, 1]) { const pad = new THREE.Mesh(new THREE.SphereGeometry(.9, 6, 4, 0, Math.PI * 2, 0, Math.PI / 2), iceMat); pad.position.set(s2 * 1.55, 9.8, 0); pad.scale.set(1.1, .8, 1.2); g.add(pad);
+        const arm = new THREE.Mesh(new THREE.CylinderGeometry(.42, .5, 3.4, 6), iceMat); arm.position.set(s2 * 1.05, 8.1, 1.05); arm.rotation.set(-.75, 0, s2 * .35); g.add(arm); }
+      const hood = new THREE.Mesh(new THREE.ConeGeometry(1.25, 2.9, 8, 1, true), iceMat); hood.position.y = 11.5; g.add(hood);
+      const face = new THREE.Mesh(new THREE.CircleGeometry(.62, 10), new THREE.MeshBasicMaterial({ color: 0x02060c })); face.position.set(0, 11, .78); face.rotation.x = -.2; g.add(face);
+      for (const s2 of [-1, 1]) { const eye = new THREE.Mesh(GEO.octa, new THREE.MeshBasicMaterial({ color: LAMPC.clone().multiplyScalar(.8) })); eye.scale.set(.12, .07, .05); eye.position.set(s2 * .22, 11.05, .82); g.add(eye); }
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(.55, 8.2, .16), iceMat); blade.position.set(0, 4.3, 2.3); g.add(blade);
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(.39, .8, 4), iceMat); tip.rotation.set(Math.PI, Math.PI / 4, 0); tip.scale.z = .3; tip.position.set(0, -.1, 2.3); g.add(tip);
+      const cross = new THREE.Mesh(new THREE.BoxGeometry(2.4, .3, .35), stoneMat); cross.position.set(0, 8.5, 2.3); g.add(cross);
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(.13, .13, 1, 6), stoneMat); grip.position.set(0, 9.1, 2.3); g.add(grip);
+      const gem = new THREE.Mesh(GEO.octa, new THREE.MeshBasicMaterial({ color: new THREE.Color(.3, .9, 1.6) })); gem.scale.set(.25, .35, .2); gem.position.set(0, 9.75, 2.3); g.add(gem);
+      icicles(g, 7, -2.4, 2.4, 9.3, 1.3, 1);
     }
   } else {
     // a ruined gate of stone over the path
@@ -5412,9 +5625,20 @@ function landmarks(k, W, cave) {
     // ice ribbons strung across the corridors
     const rib = []; for (let i = 1; i < N.length; i++) { const m = mid(i - 1, i, .5), an = dirOf(i - 1, i), nx = Math.cos(an), nz = -Math.sin(an); for (let j = 0; j < 7; j++) { const t = (j - 3) / 3; rib.push({ p: new THREE.Vector3(m.x + nx * t * 3.5, 6.5 - (1 - t * t) * 1.2, m.z + nz * t * 3.5), ph: rnd(6) }); } }
     if (ff2.rib) { const old = ff2.rib, all = [...old.pts, ...rib], im = new THREE.InstancedMesh(old.im.geometry, old.im.material, all.length); im.frustumCulled = false; arena.remove(old.im); arena.add(im); ff2.rib = { im, pts: all }; }
-    // a fallen giant statue's head in the snow
-    const hx = N[4].x - 17, hz = N[4].z - 6, hd = new THREE.Mesh(new THREE.DodecahedronGeometry(4, 0), stoneMat); hd.position.set(hx, (G.terrain ? G.terrain(hx, hz) : 0) + 1.5, hz); hd.rotation.set(.6, .3, .9); arena.add(hd);
-    const crown = new THREE.Mesh(new THREE.TorusGeometry(3.4, .35, 6, 14), snowMat); crown.position.copy(hd.position).add(new THREE.Vector3(0, 2.2, 0)); crown.rotation.set(1.2, .2, .4); arena.add(crown);
+    // the head of a fallen giant statue, half sunk in the snow: a carved face with a crown of spikes, a crack across it
+    { const hx = N[4].x - 17, hz = N[4].z - 6, hd = new THREE.Group(); hd.position.set(hx, (G.terrain ? G.terrain(hx, hz) : 0) + 1.2, hz); hd.rotation.set(.35, .9, -.55); arena.add(hd);
+      const skull = new THREE.Mesh(new THREE.CylinderGeometry(3, 3.4, 6.5, 8), stoneMat); hd.add(skull);
+      const crownTop = new THREE.Mesh(new THREE.CylinderGeometry(3.15, 3.15, .7, 8), stoneMat); crownTop.position.y = 2.6; hd.add(crownTop);
+      for (let i = 0; i < 8; i++) { const a = i / 8 * 6.283, sp = new THREE.Mesh(new THREE.ConeGeometry(.55, i % 2 ? 1.8 : 2.8, 4), stoneMat); sp.position.set(Math.cos(a) * 2.9, 3.6 + (i % 2 ? -.4 : 0), Math.sin(a) * 2.9); hd.add(sp); }
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(5.4, .8, 1.2), stoneMat); brow.position.set(0, 1.1, 3); hd.add(brow);
+      for (const sd of [-1, 1]) { const sock = new THREE.Mesh(new THREE.BoxGeometry(1.3, .8, .6), new THREE.MeshStandardMaterial({ color: 0x101420, roughness: 1 })); sock.position.set(sd * 1.3, .2, 3.05); hd.add(sock);
+        const glow = new THREE.Mesh(GEO.octa, new THREE.MeshBasicMaterial({ color: AURG.clone().multiplyScalar(.5) })); glow.scale.set(.3, .2, .1); glow.position.set(sd * 1.3, .2, 3.4); hd.add(glow); }
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(.8, 2.4, 4), stoneMat); nose.position.set(0, -.6, 3.3); nose.rotation.x = .25; nose.scale.z = .7; hd.add(nose);
+      const lips = new THREE.Mesh(new THREE.BoxGeometry(2.4, .4, .6), stoneMat); lips.position.set(0, -2.1, 3); hd.add(lips);
+      const beard = new THREE.Mesh(new THREE.ConeGeometry(2.3, 3.4, 6), stoneMat); beard.position.set(0, -3.9, 2); beard.rotation.x = Math.PI + .3; hd.add(beard);
+      const crack = new THREE.Mesh(new THREE.BoxGeometry(.12, 6.6, .2), new THREE.MeshBasicMaterial({ color: AURG.clone().multiplyScalar(.4) })); crack.position.set(.6, 0, 3.45); crack.rotation.z = .35; hd.add(crack);
+      const drift = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), snowMat); drift.scale.set(4.5, 1.5, 4); drift.position.set(hx, hd.position.y - 1.6, hz); arena.add(drift);
+      for (let i = 0; i < 3; i++) { const sn = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), snowMat); sn.scale.set(1.6, .5, 1.3); sn.position.set(rnd(-1.5, 1.5), 3, rnd(-1.5, 1.5)); hd.add(sn); } }
   }
 }
 function drawWalkWall(W) {
