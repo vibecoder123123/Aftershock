@@ -1,0 +1,35 @@
+# AFTERSHOCK — project notes for Claude
+
+AFTERSHOCK is a Three.js PvE browser game played by the owner's friends. Owner's in-game name is **Honk** (owner account: maxed perks, admin, can ban). The owner writes tersely with typos — infer intent and act, don't ask lots of questions. They want changes polished, balanced and bug-free, and they like being shown screenshots of visual work.
+
+## Layout
+- `aftershock/` — what Vercel deploys (root dir of the Vercel project).
+  - `game/game.html` — the whole game, one built file. **Never edit by hand**: build it from `source/`.
+  - `public/index.html` — sign-in page (built from `source/src/login.*`). `public/admin.html` — admin panel.
+  - `api/` — Vercel serverless functions. Storage is a JSON file in a GitHub repo via the Contents API (`_lib.js`: `db.get/db.set`, `currentPlayer(req)` reads the session cookie). `play.js` serves game.html and injects `window.AS_PLAYER = {name, owner}`. `speedrun.js` = leaderboard (HMAC ticket signed with ADMIN_PASSWORD; min times main 6 min / frost 3 min). `admin.js` = admin actions (ban, kick, reset password with chosen new password, announcements, `srdel`).
+  - Secrets live only in Vercel env vars (ADMIN_PASSWORD, GitHub token). Never put secrets in this public repo; never reveal or guess passwords.
+- `source/` — game source. `src/game.js` (~4.6k lines, nearly everything), `render.js` (renderer, ACTS map list, post shader), `fx.js` (particles), `audio.js` (all WebAudio synth sounds), `page.html` (HTML/CSS shell, `/*BUNDLE*/` placeholder), `login.*`.
+- Build: `cd source && npm install && node build.mjs` → writes `source/dist/index.html`, `aftershock/game/game.html`, `aftershock/public/index.html`. Bump the version in `page.html` (`<div id="ver">` and `<meta name="as-ver">`) for each release.
+
+## Testing (Playwright + SwiftShader, headless)
+- Tests load `dist/index.html?test`, which exposes `window.__AS` (`step`, `render`, `keys`, `setMouse`, `pick`, `newGame`, `api.{jumpTo,jumpTo2 (Part I ch),jumpTo3 (Part II ch),playEvent,playEvent2,navPoint,...}`).
+- Regression bots in `source/tests/` (run from `source/`): `bot50.cjs` (50-chapter main game), `evbot.cjs` (Frostfall Part I, 25 ch), `ff2bot.cjs` (Part II, 15 ch), `wtest.cjs` (weapon combos), `duotest.cjs` (Duo; needs `npx http-server dist -p 4810` running because it uses BroadcastChannel). Each should print `"done":1,"mode":"win"` and `no errors`.
+- SwiftShader is flaky: heavy scenes randomly crash the page ("Target crashed"). Use small viewports (640x360 or less), step in chunks of ~10 frames per evaluate, call `api.lowerQ()` before screenshots, and rerun once before assuming a real bug. Never run two browsers at once.
+
+## Game systems (where to look in game.js)
+- Core loop: `step()`, `updatePlayer`, `updateEnemy`, `slash()`, `shoot()`, Hold = time stop (`startHold/releaseHold`), stored hits land as the **Aftershock**. `BASE()` stats + `UPGRADES`.
+- Modes: main game (10 acts × 5 chapters, `BOSSES[0-9]`), endless, 1 HP, difficulty, **speedrun** (`startSpeedrun/srFinish`), **Duo Boss Rush** (PeerJS, host-authoritative, shared Hold; `duo*` functions, `DUO_BOSSES`).
+- **Weapons**: right hand melee `MELEE` (katana, dagger, spear, mace, scythe), left hand ranged `RANGED` (scatter, rifle, flame, grenade, arc, railbow). Stats multiply upgrade stats. Models are groups in `bladeRoot`/`gunRoot`; `applySkins()` shows the equipped one. `magOf/reloadOf` per gun.
+- **Cases** (`CASES`, `openCase`): Weapon Case 150 shards, Colour Case 100; CS2-style spinning strip; duplicates refund (`REFUND`). Owner opens free.
+- **Shop/colours** `COLOURS` (buyable, case-only `cs`, event `ev`), animated colours via `colOf`/`caseCol`, `ANIM`.
+- **Achievements** `ACH`.
+- **Webslinger**: V = web swing, F = web shot. Only for the `Lucas` account and the owner (`WEB_OK`), toggle in Controls (`store webOn`).
+- **Frostfall Part I** (`G.event === true`, acts MAIN..MAIN+4 = 10-14): `EV_BOSSES` (Rime Herald, Hailstorm, Frozen Choir, Avalanche, The Thaw), quests `EV_DEF` (journey / FLASH FREEZE time limits `EV_TIME` / avalanche), rewards `EV_ITEM`. Avalanche was nerfed and The Thaw buffed so the final boss is the hardest.
+- **Frostfall Part II "The Long Night"** (`G.event === 2`, acts FF2 = MAIN+6..+8 = 16-18; act 15 is Duo's THE RIFT): unlocks after beating The Thaw (`ff2Open`, owner bypasses). Frozen Sea → hole drop → Ice Caves → aurora portal → The Summit, no fades. Each area is a ~150 m handcrafted route (`FF2_ROUTES`) of open spaces + 3 side pockets leading to the round boss arena at the origin; gates melt per stage; at the boss you're sealed in. Enemies: hound, mimic, lantern, shiver, wraith, knight (+ `echo` clones). Bosses (`ff2BossTick`): The Deep, Lightless, The Long Night, each with a phase 2. Frostbitten Hold (Aftershock kills become exploding statues). Quests `EV2_DEF`, rewards Midnight/Lantern/Aurora colours, Lantern gun, Nightfall blade, Aurora Break shatter (all 15).
+- **Paths** (`buildWalk`, `walkStage`, `clampWalk`, `navPoint`): Part I uses random winding paths inside the circle; Part II uses the big routes. Enemies path-find through nodes so rooms can't get stuck.
+
+## Owner's wishes and history
+- Friends want weekly updates; owner worries about the game getting too chaotic.
+- Frostfall Part II design doc existed as a Claude Doc (the owner couldn't open it); it's now implemented.
+- Ideas not added yet (owner said "don't add yet"): other replay-value ideas besides speedrun.
+- The owner's school network uses Linewize monitoring.
