@@ -28,6 +28,11 @@ export default async function handler(req, res) {
     if (list.length >= 10) return send(res, 400, { error: 'Remove an announcement first (10 max).' });
     await db.set('setting:announce', [...list, { id: Date.now() + Math.floor(Math.random() * 1000), text }]);
   }
+  if (b.action === 'srdel') {
+    // remove one player's speedrun time (for a time that looks wrong)
+    const all = (await db.get('speedrun')) || {}, cat = b.cat === 'frost' ? 'frost' : 'main';
+    if (all[cat]) { delete all[cat][String(b.name || '').toLowerCase()]; await db.set('speedrun', all); }
+  }
   if (b.action === 'unannounce') {
     // removes only the exact message clicked, so a slow or repeated click can never remove a newer one
     await db.set('setting:announce', annList(await db.get('setting:announce')).filter(a => a.id !== b.id));
@@ -44,5 +49,5 @@ export default async function handler(req, res) {
   }
   const seen = { ...((await db.get('seen')) || {}), ...unsavedSeen() }, stats = mergeStats(await db.get('stats'), unsavedStats());
   const players = (await db.list('player:')).map(p => ({ name: p.name, banned: !!p.banned, created: p.created, owner: !!p.owner, seen: seen[p.lower] || 0, stats: stats[p.lower] || null })).sort((x, y) => (y.seen - x.seen) || (x.created - y.created));
-  return send(res, 200, { players, announce: annList(await db.get('setting:announce')), invite: await inviteCode(), now: Date.now(), newKey: newLoginKey, keyFor: newLoginKey ? b.name : undefined });
+  return send(res, 200, { speedrun: (await db.get('speedrun')) || {}, players, announce: annList(await db.get('setting:announce')), invite: await inviteCode(), now: Date.now(), newKey: newLoginKey, keyFor: newLoginKey ? b.name : undefined });
 }

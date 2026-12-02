@@ -24,13 +24,14 @@ small.on{color:#5dffa8;font-weight:700}.nk{border:1px solid var(--ice);padding:1
 <div class="lab">ANNOUNCEMENTS</div><form id="annf" class="row"><input id="ann" maxlength="200" placeholder="Message for every player" aria-label="New announcement"><button id="annsend">SEND</button></form><div id="anns"></div>
 <div class="lab">BACKUP</div><div class="row"><button id="bk" type="button" class="mute" style="flex:1">DOWNLOAD BACKUP</button></div>
 <div class="lab">INVITE CODE</div><form id="inv" class="row"><input id="code" aria-label="Invite code" autocomplete="off"><button>CHANGE</button></form>
+<div class="lab">SPEEDRUN LEADERBOARD</div><div id="sr"></div>
 <div class="lab"><span id="n"></span> PLAYERS</div><input id="q" placeholder="Search" aria-label="Search players" style="width:100%;margin-bottom:6px"><div id="list"></div>
 </div></main><script>
 const $=i=>document.getElementById(i);let pw='',all=[],now=Date.now(),anns=[],first=true,busy=0;
 function fmt(s){s=Math.round(s||0);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?`${h}h ${m}m`:`${m}m`}
 function status(ms){if(!ms)return'';const a=now-ms;if(a<150000)return'ONLINE';if(a>3600000)return'';const m=Math.max(1,Math.round(a/60000));return'Online '+m+' min ago'}
 async function call(b){$('err').textContent='';busy++;let r;try{r=await fetch('/api/admin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw,...b})})}catch{busy--;$('err').textContent='Could not connect.';return false}const j=await r.json();busy--;
- if(!r.ok){$('err').textContent=j.error;return false}all=j.players;now=j.now;anns=j.announce||[];drawAnns();if(j.newKey){$('nk').hidden=false;$('nkn').textContent=j.keyFor;$('nkv').textContent=j.newKey}if(first){$('code').value=j.invite;first=false}$('app').hidden=false;$('login').hidden=true;draw();return true}
+ if(!r.ok){$('err').textContent=j.error;return false}all=j.players;now=j.now;anns=j.announce||[];drawAnns();drawSR(j.speedrun||{});if(j.newKey){$('nk').hidden=false;$('nkn').textContent=j.keyFor;$('nkv').textContent=j.newKey}if(first){$('code').value=j.invite;first=false}$('app').hidden=false;$('login').hidden=true;draw();return true}
 function drawAnns(){const el=$('anns');el.textContent='';if(!anns.length){const p=document.createElement('p');p.className='hint';p.textContent='No announcements showing.';el.append(p);return}
  anns.forEach(a=>{const d=document.createElement('div');d.className='an';const t=document.createElement('span');t.textContent=a.text;const x=document.createElement('button');x.className='mute';x.textContent='REMOVE';x.onclick=async()=>{x.disabled=true;x.textContent='…';await call({action:'unannounce',id:a.id})};d.append(t,x);el.append(d)})}
 function draw(){const q=$('q').value.toLowerCase();$('n').textContent=all.length;const el=$('list');el.textContent='';
@@ -44,6 +45,11 @@ function draw(){const q=$('q').value.toLowerCase();$('n').textContent=all.length
   const k=document.createElement('button');k.className='mute';k.textContent='RESET PASSWORD';k.title='Set a new password for this player (signs them out)';k.onclick=()=>{const np=prompt('New password for '+p.name+'\n(4 to 64 characters, or leave blank for a random 6-digit one).\nThey get signed out everywhere.','');if(np===null)return;if(np.trim()&&np.trim().length<4){$('err').textContent='New password needs at least 4 characters.';return}call({action:'reset',name:p.name,newPassword:np.trim()})};d.append(k);
   const r=document.createElement('button');r.className='mute';r.textContent='FREE NAME';r.title='Deletes the account so the name can be used again';r.onclick=()=>{if(confirm('Delete '+p.name+'?'))call({action:'remove',name:p.name})};d.append(r)}
   el.append(d)})}
+function drawSR(sr){const el=$('sr');el.innerHTML='';const ft=ms=>{const m=Math.floor(ms/60000),s=(ms%60000/1000).toFixed(2).padStart(5,'0');return m+':'+s};
+ for(const [cat,label] of [['main','MAIN GAME'],['frost','FROSTFALL']]){const rows=Object.entries(sr[cat]||{}).map(([lower,r])=>({lower,...r})).sort((a,b)=>a.ms-b.ms);
+  const h=document.createElement('div');h.className='hint';h.textContent=label+(rows.length?'':' · no times yet');el.append(h);
+  rows.forEach((r,i)=>{const d=document.createElement('div');d.className='p';const w=document.createElement('b');w.textContent=`#${i+1} ${r.name} · ${ft(r.ms)}`;d.append(w);
+   const x=document.createElement('button');x.className='mute';x.textContent='REMOVE';x.onclick=()=>{if(confirm('Remove '+r.name+'\'s '+label.toLowerCase()+' time?'))call({action:'srdel',cat,name:r.lower})};d.append(x);el.append(d)})}}
 $('login').onsubmit=e=>{e.preventDefault();pw=$('pw').value;call({})};
 $('inv').onsubmit=e=>{e.preventDefault();call({action:'invite',code:$('code').value})};$('q').oninput=draw;
 $('annf').onsubmit=async e=>{e.preventDefault();const t=$('ann').value.trim();if(!t||$('annsend').disabled)return;$('annsend').disabled=true;$('annsend').textContent='…';const ok=await call({action:'announce',text:t});$('annsend').disabled=false;$('annsend').textContent='SEND';if(ok&&$('ann').value.trim()===t)$('ann').value=''};
