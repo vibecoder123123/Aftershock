@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="as-ver" content="2.2">
+<meta name="as-ver" content="2.3">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AFTERSHOCK</title>
 <style>
@@ -29,7 +29,7 @@ html,body{height:100%;overflow:hidden;background:#000;color:#fff;font-family:var
 #ammo em{font-style:normal;font-size:12px;letter-spacing:.2em;color:var(--ice);font-weight:600}
 #ammo .amn{font-size:24px;font-weight:700;letter-spacing:.04em;font-variant-numeric:tabular-nums}#ammo .amn small{font-size:12px;color:var(--dim);margin-left:3px}
 #ammo .fuel{display:block;width:130px;height:10px;background:rgba(255,255,255,.12);transform:skewX(-14deg);overflow:hidden}#ammo .fuel i{display:block;height:100%;background:linear-gradient(90deg,#ff5a1f,#ffc04a);transform-origin:left}
-#ammo .fuel.chg{width:60px;height:6px;margin-left:6px}#ammo .fuel.chg i{background:#9fe0ff}#ammo .fuel.chg.full i{background:#fff;box-shadow:0 0 10px #9fe0ff}
+#ammo .fuel.icef i{background:linear-gradient(90deg,#4aa8ff,#d8f4ff)}#ammo .fuel.chg{width:60px;height:6px;margin-left:6px}#ammo .fuel.chg i{background:#9fe0ff}#ammo .fuel.chg.full i{background:#fff;box-shadow:0 0 10px #9fe0ff}
 #tr{position:absolute;right:32px;top:26px;text-align:right}
 #score{font-size:27px;font-weight:700;font-variant-numeric:tabular-nums}
 #rank{font-size:58px;font-weight:800;font-style:italic;line-height:1;margin-top:6px;color:#6e8299}
@@ -201,6 +201,7 @@ input[type=range]{accent-color:#bfeaff;width:200px}
 .wpb i{display:flex;gap:3px}.wpb u{flex:1;height:5px;background:rgba(255,255,255,.12);transform:skewX(-14deg)}.wpb u.f{background:var(--rc)}
 .wpi p{grid-column:1/4;font-size:11.5px;line-height:1.4;color:#a7b5c4}.wpi p em{font-style:normal;color:var(--rc)}
 .wpi:hover{border-color:rgba(255,255,255,.4);border-left-color:var(--rc)}.wpi.on{box-shadow:0 0 18px color-mix(in srgb,var(--rc) 40%,transparent);border-color:var(--rc)}.wpi.on>span{color:#fff}
+.wsell{grid-column:1/4;justify-self:start;font-style:normal;font-size:10px;letter-spacing:.14em;font-weight:700;padding:5px 9px;background:rgba(255,211,106,.14);border:1px solid #ffd36a;color:#ffe3a0;display:inline-flex;gap:5px;align-items:center;cursor:pointer}.wsell .oct{width:9px;height:12px}.wsell:hover{background:rgba(255,211,106,.3)}
 .wpi.lock{opacity:.6}.wpi.lock>span{color:var(--dim)}
 .case{display:grid;grid-template-columns:150px 1fr;gap:14px 18px;padding:16px;border:1px solid rgba(255,255,255,.14);background:linear-gradient(135deg,color-mix(in srgb,var(--ct) 12%,rgba(10,16,26,.92)),rgba(10,16,26,.92));margin-bottom:12px;text-align:left}
 .caseart{display:grid;place-items:center;height:110px}
@@ -256,7 +257,7 @@ input[type=range]{accent-color:#bfeaff;width:200px}
 .srr.g1 i{color:#ffd27a}.srr.g2 i{color:#d8e2ee}.srr.g3 i{color:#e0a370}.srr.me{border-color:var(--ice);box-shadow:0 0 12px rgba(140,210,255,.25)}
 #srme{color:var(--ice);font-size:13px;letter-spacing:.12em;font-weight:600;min-height:18px}
 #wsr{margin-top:14px;font:700 26px ui-monospace,Menlo,monospace;min-height:30px}#wsr small{display:block;font:600 12px var(--font);letter-spacing:.2em;color:var(--ice);margin-top:6px}
-#frz{position:absolute;left:50%;top:58%;transform:translate(-50%,0);font-size:15px;letter-spacing:.3em;font-weight:800;color:#d8f2ff;text-shadow:0 0 14px #6fd0ff,0 0 2px #fff;opacity:0;transition:opacity .2s;pointer-events:none}#frz.on{opacity:1}
+#frz{position:absolute;left:50%;top:58%;transform:translate(-50%,0);font-size:15px;letter-spacing:.3em;font-weight:800;color:#d8f2ff;text-shadow:0 0 14px #6fd0ff,0 0 2px #fff;opacity:0;transition:opacity .2s;pointer-events:none}#frz.on{opacity:1}#hunt{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none}#hunt .ha{position:absolute;left:-14px;top:-14px;width:28px;height:28px;animation:hpulse 1s ease-in-out infinite alternate}#hunt .ha i{position:absolute;left:4px;top:0;border-left:10px solid transparent;border-right:10px solid transparent;border-bottom:16px solid #ffb27a;filter:drop-shadow(0 0 6px #ff7a3a)}#hunt .ha small{position:absolute;left:-6px;top:18px;width:40px;text-align:center;font-size:10px;font-weight:800;letter-spacing:.1em;color:#ffd3b0}@keyframes hpulse{from{opacity:.55}to{opacity:1}}
 #mw.drain{box-shadow:0 0 0 1px #ffd36a,0 0 14px #ffb02e}#mw.drain #mf{background:#ffd36a}
 .evtabs{display:flex;gap:6px;justify-content:center;margin:2px 0 6px}.evtabs .opt{padding:7px 14px;font-size:11px}
 #evhead2 .evt{background:linear-gradient(90deg,#9bb6ff,#c77dff 50%,#4dffa8);-webkit-background-clip:text;background-clip:text;color:transparent}
@@ -355,7 +356,7 @@ input[type=range]{accent-color:#bfeaff;width:200px}
 <div id="hud">
   <div id="room"></div>
   <div id="tr"><div id="score">0</div><div id="rank">D</div><div id="rankb" class="bar"><i id="rankf"></i></div></div>
-  <div id="boss"><div id="bossn"></div><div id="bossw" class="bar"><i id="bossf"></i></div><div id="btimer" style="display:none"></div><div id="atk"></div></div><div id="cd"></div><div id="frz"></div>
+  <div id="boss"><div id="bossn"></div><div id="bossw" class="bar"><i id="bossf"></i></div><div id="btimer" style="display:none"></div><div id="atk"></div></div><div id="cd"></div><div id="frz"></div><div id="hunt"></div>
   <div id="xh"></div><div id="holdtxt">TIME HELD · LET GO TO LAND</div><div id="stored"></div>
   <div id="srt"></div><div id="srsplit"></div><div id="toast"></div><div id="fps" style="display:none"></div><div id="ach"></div><div id="dir"></div><div id="after"></div><div id="banner"></div><div id="hint"></div>
   <div id="bl"><div id="pbar" style="display:none"><small id="pname"></small><div id="pw" class="bar"><i id="pf"></i></div></div><div id="hpw" class="bar"><i id="hpl"></i><i id="hpf"></i></div><div id="mw" class="bar"><i id="mf"></i></div><div id="pips"><u id="p0"></u><u id="p1"></u><u id="p2"></u><u id="p3" style="display:none"></u></div><div class="lab" id="ql">HOLD · Q</div><div id="chillt">CHILLED · SLOWED</div></div>
@@ -381,7 +382,7 @@ input[type=range]{accent-color:#bfeaff;width:200px}
   <button id="logout" class="opt" style="margin-top:6px">SIGN OUT</button>
   <div id="anns" style="display:none"></div>
   <div id="best"></div>
-  <div id="ver">v2.2</div>
+  <div id="ver">v2.3</div>
 </div>
 <div id="how" class="screen dim">
   <h2>HOW TO PLAY</h2>

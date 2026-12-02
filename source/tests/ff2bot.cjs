@@ -14,7 +14,7 @@ for(let k=0;k<300;k++){ r=await p.evaluate(()=>{const A=__AS,{G,P,enemies}=A,B=w
   if(G.waitExit){const t=G.waitExit==='hole'?{x:0,z:0}:A.api.ff2.portal?{x:A.api.ff2.portal.position.x,z:A.api.ff2.portal.position.z}:{x:0,z:0};P.yaw=Math.atan2(-(t.x-P.pos.x),-(t.z-P.pos.z));A.keys.KeyW=true;A.setMouse(false,false);A.keys.KeyQ=false;A.step(1/60);continue;}
   if(G.mode==='trans'){A.keys.KeyW=false;A.step(1/60);continue;}
   let n=null,bd=1e9;for(const e of enemies){if(e.dead||e.spawn>0||e.under)continue;const d=Math.hypot(e.p.x-P.pos.x,e.p.z-P.pos.z);if(d<bd){bd=d;n=e;}}
-  if(n){const nv=A.api.navPoint(P.pos.x,P.pos.z,n.p.x,n.p.z),tg=nv||{x:n.p.x,z:n.p.z};P.yaw=Math.atan2(-(tg.x-P.pos.x),-(tg.z-P.pos.z));if(nv)bd=Math.max(bd,7);A.keys.KeyW=bd>2.8;A.keys.KeyD=n.type==='knight'&&!n.shieldOff&&bd<9;A.setMouse(bd<6,bd>=6&&bd<25);if(P.qCd<=0&&P.meter>70&&!A.holding&&bd<7)B.holdT=150;if(B.holdT>0){B.holdT--;A.keys.KeyQ=true}else A.keys.KeyQ=false;}else A.setMouse(false,false);
+  if(n){const nv=A.api.navPoint(P.pos.x,P.pos.z,n.p.x,n.p.z),tg=nv||{x:n.p.x,z:n.p.z};P.yaw=Math.atan2(-(tg.x-P.pos.x),-(tg.z-P.pos.z));if(nv)bd=Math.max(bd,7);A.keys.KeyW=bd>2.8;A.keys.KeyD=n.type==='knight'&&!n.shieldOff&&bd<9;A.setMouse(bd<6,bd>=6&&bd<25);if(P.qCd<=0&&P.meter>70&&!A.holding&&bd<7)B.holdT=150;if(B.holdT>0){B.holdT--;A.keys.KeyQ=true}else A.keys.KeyQ=false;}else{A.setMouse(false,false);A.keys.KeyQ=false;B.holdT=0;}
   A.step(1/60);}
  return '';});
  if(r)break;}

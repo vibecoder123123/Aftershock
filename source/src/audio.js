@@ -70,6 +70,8 @@ export const audio = {
   webHit() { noise(.12, 3000, 800, .2, 'bandpass'); sweep(600, 200, .12, .15, 'sine'); },
   nade() { sweep(220, 70, .18, .5, 'sine'); noise(.12, 1800, 300, .25); tone(140, .1, .2, 'triangle'); },
   zap() { sweep(3200, 500, .14, .14, 'sawtooth'); noise(.1, 9000, 3000, .16, 'highpass'); tone(1760 + Math.random() * 400, .08, .05, 'square'); },
+  frost() { noise(.13, 5200 + Math.random() * 1500, 1800, .1, 'bandpass'); noise(.1, 9000, 4000, .05, 'highpass'); },
+  windburst(k) { sweep(120, 40, .5, .9, 'sine'); noise(.6, 600, 3200, .5, 'bandpass'); whoosh(.7, 400, 4000, .5); tone(880 + k * 60, .5, .06, 'triangle', .05); },
   rifle() { sweep(420, 90, .07, .4, 'triangle'); noise(.07, 5200, 600, .32); noise(.02, 9000, 4000, .12); tone(1760, .08, .02, 'sine'); },
   flame() { noise(.14, 1400 + Math.random() * 500, 380, .16, 'bandpass'); noise(.12, 380, 120, .14); },
   heat() { noise(.6, 6000, 1200, .22, 'highpass'); sweep(500, 120, .5, .12, 'sawtooth'); },

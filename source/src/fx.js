@@ -232,10 +232,12 @@ export function createFx(view) {
 
   function update(dtW, dtReal, holding, cam) {
     // shards
+    let hi = -1, ch = false;
     for (let i = 0; i < SN; i++) {
       const s = shards[i]; if (!s.a) continue;
-      s.l -= dtW;
+      s.l -= dtW; ch = true;
       if (s.l <= 0) { s.a = 0; shardM.setMatrixAt(i, hide); continue; }
+      hi = i;
       s.v.y -= 24 * dtW; s.p.addScaledVector(s.v, dtW);
       if (s.p.y < .04) { s.p.y = .04; s.v.y *= -.34; s.v.x *= .6; s.v.z *= .6; s.r.multiplyScalar(.5); }
       Q.setFromAxisAngle(V.copy(s.r).normalize(), s.r.length() * dtW); s.q.premultiply(Q);
@@ -243,18 +245,21 @@ export function createFx(view) {
       S.setScalar(s.s * k); M.compose(s.p, s.q, S); shardM.setMatrixAt(i, M);
       shardM.setColorAt(i, C.copy(s.c).multiplyScalar(.25 + k * k * .75));
     }
-    shardM.instanceMatrix.needsUpdate = true; if (shardM.instanceColor) shardM.instanceColor.needsUpdate = true;
+    // only send what changed to the GPU, and only draw up to the last live piece
+    shardM.count = hi + 1; if (ch) { shardM.instanceMatrix.needsUpdate = true; if (shardM.instanceColor) shardM.instanceColor.needsUpdate = true; }
     // sparks
+    hi = -1; ch = false;
     for (let i = 0; i < PN; i++) {
       const s = parts[i];
-      if (s.l <= 0) { if (pSize[i] !== 0) pSize[i] = 0; continue; }
+      if (s.l <= 0) { if (pSize[i] !== 0) { pSize[i] = 0; ch = true; } continue; }
+      hi = i; ch = true;
       s.l -= dtW; s.v.y -= s.g * dtW; if (s.dr) s.v.multiplyScalar(Math.exp(-s.dr * dtW)); s.p.addScaledVector(s.v, dtW);
       const k = Math.max(s.l / s.m, 0);
       pPos[i * 3] = s.p.x; pPos[i * 3 + 1] = s.p.y; pPos[i * 3 + 2] = s.p.z;
       pCol[i * 3] = s.c.r * k; pCol[i * 3 + 1] = s.c.g * k; pCol[i * 3 + 2] = s.c.b * k;
       pSize[i] = s.gr ? s.s * (1 + s.gr * (1 - k)) : s.s;
     }
-    pGeo.attributes.position.needsUpdate = pGeo.attributes.color.needsUpdate = pGeo.attributes.size.needsUpdate = true;
+    pGeo.setDrawRange(0, hi + 1); if (ch) pGeo.attributes.position.needsUpdate = pGeo.attributes.color.needsUpdate = pGeo.attributes.size.needsUpdate = true;
     pts.material.uniforms.uH.value = innerHeight;
     // rain
     const stretch = Math.min(1, dtW / Math.max(dtReal, .001));
@@ -276,8 +281,10 @@ export function createFx(view) {
       fGeo.attributes.position.needsUpdate = true; snow.material.uniforms.uH.value = innerHeight;
     }
     // cracks age in real time
+    hi = -1; ch = false;
     for (let i = 0; i < CN; i++) {
       const c = cracks[i]; if (!c.a) continue;
+      ch = true; hi = i;
       if (c.d > 0) { c.d -= dtReal; crackM.setMatrixAt(i, hide); continue; }
       c.l -= dtReal;
       if (c.l <= 0) { c.a = 0; crackM.setMatrixAt(i, hide); continue; }
@@ -285,7 +292,7 @@ export function createFx(view) {
       M.compose(c.p, c.q, S); crackM.setMatrixAt(i, M);
       crackM.setColorAt(i, (rainbow ? C.setHSL(i * .013 % 1, 1, .55).multiplyScalar(1.3 + k) : C.copy(tint).multiplyScalar(.7 + .6 * k)));
     }
-    crackM.instanceMatrix.needsUpdate = true; if (crackM.instanceColor) crackM.instanceColor.needsUpdate = true;
+    crackM.count = hi + 1; if (ch) { crackM.instanceMatrix.needsUpdate = true; if (crackM.instanceColor) crackM.instanceColor.needsUpdate = true; }
     // arcs
     for (const a of arcs) if (a.m.visible) {
       const u = a.m.material.uniforms;
@@ -299,15 +306,18 @@ export function createFx(view) {
       const q = s.s * (1.25 - k * .25); s.m.scale.set(q, q, 1); s.m.material.uniforms.uA.value = k * k;
       if (s.l <= 0) s.m.visible = false;
     }
+    hi = -1; ch = false;
     for (let i = 0; i < LN; i++) {
       const s = lines[i]; if (s.l <= 0) continue;
+      ch = true;
       s.l -= dtW; if (s.l <= 0) { streakM.setMatrixAt(i, hide); continue; }
+      hi = i;
       s.v.multiplyScalar(Math.exp(-dtW * 3.5)); s.v.y -= 9 * dtW; s.p.addScaledVector(s.v, dtW);
       const k = s.l / s.m, sp = s.v.length();
       S.set(s.w * k, Math.min(sp * .055 + .08, 1.9), s.w * k); Q.setFromUnitVectors(UP, V.copy(s.v).normalize());
       M.compose(s.p, Q, S); streakM.setMatrixAt(i, M); streakM.setColorAt(i, C.copy(s.c).multiplyScalar(k));
     }
-    streakM.instanceMatrix.needsUpdate = true; if (streakM.instanceColor) streakM.instanceColor.needsUpdate = true;
+    streakM.count = hi + 1; if (ch) { streakM.instanceMatrix.needsUpdate = true; if (streakM.instanceColor) streakM.instanceColor.needsUpdate = true; }
     for (const t of tracers) if (t.m.visible) {
       if (!t.frozen) t.l -= dtReal;
       t.m.material.opacity = (t.frozen ? .5 : Math.max(t.l / .13, 0)) * .42;

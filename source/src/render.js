@@ -269,7 +269,7 @@ export function createView(canvas) {
   const post = finalPass.material.uniforms;
 
   // adaptive resolution
-  const LEVELS = [1.5, 1.0, 0.75, 0.6];
+  const LEVELS = [1.5, 1.0, 0.75, 0.6, 0.5];
   let level = 0;
   function resize() {
     const w = innerWidth, h = innerHeight;
@@ -290,6 +290,7 @@ export function createView(canvas) {
     // reflections stay on: they get cheaper instead of switching off
     if (level >= 2) floor.getRenderTarget().setSize(512, 512);
     if (level >= 3) reflectEvery = 2;
+    if (level >= 4) { reflectEvery = 3; floor.getRenderTarget().setSize(256, 256); }
     resize();
     return true;
   }
@@ -313,5 +314,5 @@ export function createView(canvas) {
   }
 
   renderer.localClippingEnabled = true;
-  return { quality: () => level, bloom, renderer, scene, camera, composer, post, floorU, skyU, shock, setAct, lowerQuality, sky };
+  return { quality: () => level, bloom, renderer, scene, camera, composer, post, floorU, skyU, shock, setAct, lowerQuality, sky, floor };
 }
