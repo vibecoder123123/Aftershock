@@ -3506,7 +3506,7 @@ const DUO_TEST = location.search.includes('duotest'), RIFT = MAIN + 5;
 const net = { conn: null, open: false, peer: null, role: null, partner: '', send(o) { if (this.open && this.conn) { try { this.conn.send(o); } catch { /* dropped */ } } } };
 const remote = { pos: new THREE.Vector3(0, 0, 14), tgt: new THREE.Vector3(0, 0, 14), yaw: 0, sw: 0, hp: 100, maxHp: 100, down: false, mesh: null, blade: null };
 const myName = () => (PL ? PL.name : 'Player');
-function netClose() { clearTimeout(net.wait); for (const k of ['relayH', 'relayG']) { if (net[k] && net[k] !== net.conn) try { net[k].close(); } catch { /* gone */ } net[k] = null; } net.tries = 0; net.run = (net.run || 0) + 1; if (net.role === 'host' && G.duoCode && !DUO_TEST) SIGP('close', { code: G.duoCode }).catch(() => {}); try { if (net.conn) net.conn.close(); } catch { /* gone */ } Object.assign(net, { conn: null, open: false, peer: null, role: null, partner: '' }); }
+function netClose() { clearTimeout(net.wait); if (net.mq) { net.mq.forEach(cl => { try { cl.close(); } catch { /* gone */ } }); net.mq = null; } net.mqUp = false; for (const k of ['relayH', 'relayG']) { if (net[k] && net[k] !== net.conn) try { net[k].close(); } catch { /* gone */ } net[k] = null; } net.tries = 0; net.run = (net.run || 0) + 1; if (net.role === 'host' && G.duoCode && !DUO_TEST) SIGP('close', { code: G.duoCode }).catch(() => {}); try { if (net.conn) net.conn.close(); } catch { /* gone */ } Object.assign(net, { conn: null, open: false, peer: null, role: null, partner: '' }); }
 function netWire(c, isOpen = false) {
   net.conn = c;
   const opened = () => { if (net.conn !== c) return; net.open = true; clearTimeout(net.wait); net.send({ t: 'hello', name: myName() }); renderDuo(); };
@@ -3551,7 +3551,7 @@ function duoRetry() {
   if (net.role !== 'guest' || net.open) return;
   net.tries = (net.tries || 0) + 1;
   if (net.tries <= 2) { duoStatus(`Connecting… (try ${net.tries + 1})`); try { if (net.conn) net.conn.close(); } catch { /* gone */ } net.conn = null; setTimeout(() => duoDial(), 600); }
-  else duoStatus(RELAY ? 'Could not reach your partner. Check the code and that they are still on the HOST screen.' : 'Could not reach your partner. Your network is blocking direct connections, and the Duo relay server is not set up yet.');
+  else duoStatus(RELAY ? 'Could not reach your partner. Check the code and that they are still on the HOST screen.' : 'Could not reach your partner. Check the code. If the connection check below shows every relay ✗, your network blocks online play.');
 }
 // guest: make an offer, post it, wait for the host's answer
 async function duoDial() {
@@ -3617,10 +3617,93 @@ function hostRelay(tries = 0) {
 }
 function joinRelay() {
   const c = relayConn(G.duoCode, 'g'); net.relayG = c; let done = false;
-  const direct = () => { if (done) return; done = true; c.close(); if (net.role === 'guest' && !net.open) { duoStatus('Trying a direct connection…'); duoDial(); } };
+  const direct = () => { if (done) return; done = true; c.close(); if (net.role === 'guest' && !net.open) mqJoin(); };
   c.on('open', () => { if (done) return; done = true; netWire(c, true); });
   c.on('error', direct); c.on('close', direct);
   clearTimeout(net.wait); net.wait = setTimeout(direct, 8000);
+}
+// ---- public relays: free public MQTT brokers (no sign-up, no server of our own) pass Duo messages when a network blocks
+// direct connections. The host listens on every broker it can reach; the guest tries them one by one, then falls back to direct.
+const MQ_BROKERS = window.AS_MQ || ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
+const MQ_PRE = 'aftershock-duo/v1/';
+// a minimal MQTT 3.1.1 client over WebSocket: connect, subscribe, publish (QoS 0), keep-alive
+function mqClient(url, onMsg) {
+  const te = new TextEncoder(), td = new TextDecoder(), h = {}; let ws, buf = new Uint8Array(0), ping, pid = 1;
+  const str = s2 => { const b = te.encode(s2); return [b.length >> 8, b.length & 255, ...b]; };
+  const pkt = (type, body) => { const len = []; let n = body.length; do { let d = n % 128; n = Math.floor(n / 128); if (n > 0) d |= 128; len.push(d); } while (n > 0); return new Uint8Array([type, ...len, ...body]); };
+  const c = { url, ok: false, on(k, f) { h[k] = f; },
+    sub(topic) { if (ws && ws.readyState === 1) { pid = (pid % 65000) + 1; ws.send(pkt(0x82, [pid >> 8, pid & 255, ...str(topic), 0])); } },
+    pub(topic, msg) { if (ws && ws.readyState === 1) { const t = str(topic), m = te.encode(msg); const body = new Uint8Array(t.length + m.length); body.set(t); body.set(m, t.length); ws.send(pkt(0x30, body)); } },
+    close() { clearInterval(ping); try { if (ws.readyState === 1) ws.send(new Uint8Array([0xe0, 0])); ws.close(); } catch { /* gone */ } } };
+  try { ws = new WebSocket(url, ['mqtt']); } catch { setTimeout(() => h.down && h.down(), 0); return c; }
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { ws.send(pkt(0x10, [...str('MQTT'), 4, 2, 0, 45, ...str('as' + Math.random().toString(36).slice(2, 12))])); };
+  ws.onmessage = ev => {
+    const nb = new Uint8Array(ev.data), all = new Uint8Array(buf.length + nb.length); all.set(buf); all.set(nb, buf.length); buf = all;
+    for (;;) {
+      if (buf.length < 2) break; let mul = 1, len = 0, i = 1, d; do { if (i >= buf.length) return; d = buf[i++]; len += (d & 127) * mul; mul *= 128; } while (d & 128);
+      if (buf.length < i + len) break; const hdr = buf[0], type = hdr >> 4, body = buf.slice(i, i + len); buf = buf.slice(i + len);
+      if (type === 2) { if (body[1] === 0) { c.ok = true; ping = setInterval(() => { if (ws.readyState === 1) ws.send(new Uint8Array([0xc0, 0])); }, 20000); h.up && h.up(); } else ws.close(); }
+      else if (type === 3) { const tl = (body[0] << 8) | body[1], topic = td.decode(body.subarray(2, 2 + tl)); const at = 2 + tl + (hdr & 6 ? 2 : 0); try { onMsg(topic, JSON.parse(td.decode(body.subarray(at)))); } catch { /* not ours */ } }
+    }
+  };
+  ws.onclose = () => { clearInterval(ping); const was = c.ok; c.ok = false; h.down && h.down(was); };
+  ws.onerror = () => { /* onclose follows */ };
+  return c;
+}
+// one Duo link over a broker, shaped like the other connections (on/send/close)
+function mqLink(cl, sendTopic, me) {
+  const h = {}; let last = performance.now(), shut = false, beat;
+  const L = { mq: true, on(k, f) { h[k] = f; }, send(o) { cl.pub(sendTopic, JSON.stringify({ k: 'd', id: me, m: o })); }, close() { if (shut) return; shut = true; clearInterval(beat); cl.pub(sendTopic, JSON.stringify({ k: 'bye', id: me })); setTimeout(() => cl.close(), 200); },
+    got(msg) { last = performance.now(); if (msg.k === 'd' && h.data) h.data(msg.m); else if (msg.k === 'bye' && !shut) { shut = true; clearInterval(beat); h.close && h.close(); } },
+    lost() { if (!shut) { shut = true; clearInterval(beat); h.close && h.close(); } } };
+  beat = setInterval(() => { cl.pub(sendTopic, JSON.stringify({ k: 'hb', id: me })); if (performance.now() - last > 12000) L.lost(); }, 2000);
+  return L;
+}
+function mqHost() {
+  const code = G.duoCode, inbox = MQ_PRE + code + '/h'; net.mq = [];
+  for (const url of MQ_BROKERS) {
+    let link = null, gid = '';
+    const cl = mqClient(url, (topic, msg) => {
+      if (topic !== inbox || !msg || net.role !== 'host' || G.duoCode !== code) return;
+      if (msg.k === 'knock') {
+        if (net.open && link && msg.id === gid) { cl.pub(MQ_PRE + code + '/g/' + msg.id, JSON.stringify({ k: 'welcome', name: myName() })); return; }
+        if (net.open) { cl.pub(MQ_PRE + code + '/g/' + msg.id, JSON.stringify({ k: 'full' })); return; }
+        gid = msg.id; net.partner = msg.name || ''; link = mqLink(cl, MQ_PRE + code + '/g/' + gid, 'h');
+        cl.pub(MQ_PRE + code + '/g/' + gid, JSON.stringify({ k: 'welcome', name: myName() }));
+        if (net.conn && net.conn !== link) try { net.conn.close(); } catch { /* gone */ }
+        netWire(link, true); return;
+      }
+      if (link && msg.id === gid) link.got(msg);
+    });
+    cl.on('up', () => { cl.sub(inbox); net.mqUp = true; duoStatus('Waiting for your partner to join…'); });
+    cl.on('down', () => { if (link) link.lost(); });
+    net.mq.push(cl);
+  }
+}
+function mqJoin(i = 0) {
+  if (net.role !== 'guest' || net.open) return;
+  if (i >= MQ_BROKERS.length) { duoStatus('Trying a direct connection…'); duoDial(); return; }
+  const code = G.duoCode, me = Math.random().toString(36).slice(2, 10), inbox = MQ_PRE + code + '/g/' + me; let link = null, knock, done = false;
+  const next = () => { if (done) return; done = true; clearInterval(knock); clearTimeout(t); if (!link) cl.close(); if (!net.open && net.role === 'guest') mqJoin(i + 1); };
+  const cl = mqClient(MQ_BROKERS[i], (topic, msg) => {
+    if (topic !== inbox || !msg) return;
+    if (msg.k === 'welcome' && !link) { done = true; clearInterval(knock); clearTimeout(t); net.partner = msg.name || ''; link = mqLink(cl, MQ_PRE + code + '/h', me); if (net.open) { link.close(); return; } netWire(link, true); return; }
+    if (msg.k === 'full') { done = true; clearInterval(knock); clearTimeout(t); cl.close(); duoStatus('That game already has two players.'); return; }
+    if (link) link.got(msg);
+  });
+  cl.on('up', () => { cl.sub(inbox); const k = () => cl.pub(MQ_PRE + code + '/h', JSON.stringify({ k: 'knock', id: me, name: myName() })); setTimeout(k, 300); knock = setInterval(k, 1000); });
+  cl.on('down', () => { if (link) link.lost(); else next(); });
+  const t = setTimeout(next, 6000); net.mq = (net.mq || []).concat(cl);
+}
+// connection check shown on the Duo screen, so you can see what your network lets through
+async function duoNetCheck() {
+  const el = $('dnet'); if (!el || DUO_TEST) return; const res = {}; const show = () => { el.innerHTML = 'Connection check: ' + Object.entries(res).map(([k, v]) => `<span class="${v === true ? 'ok' : v === false ? 'no' : ''}">${k} ${v === true ? '&#10003;' : v === false ? '&#10007;' : '…'}</span>`).join(' · '); };
+  res.Server = null; res.Direct = null; MQ_BROKERS.forEach((u, i) => { res['Relay ' + (i + 1)] = null; }); if (RELAY) res['Own relay'] = null; show();
+  SIGGET('ZZZZZ').then(() => { res.Server = true; show(); }, () => { res.Server = false; show(); });
+  try { const pc = new RTCPeerConnection(ICE_SRV); pc.createDataChannel('x'); let got = false; pc.onicecandidate = ev => { if (ev.candidate && /srflx|relay/.test(ev.candidate.candidate)) got = true; }; await pc.setLocalDescription(await pc.createOffer()); setTimeout(() => { res.Direct = got; pc.close(); show(); }, 4000); } catch { res.Direct = false; show(); }
+  MQ_BROKERS.forEach((u, i) => { const cl = mqClient(u, () => {}); const t = setTimeout(() => { res['Relay ' + (i + 1)] = false; show(); cl.close(); }, 5000); cl.on('up', () => { clearTimeout(t); res['Relay ' + (i + 1)] = true; show(); cl.close(); }); cl.on('down', ok => { if (res['Relay ' + (i + 1)] === null) { clearTimeout(t); res['Relay ' + (i + 1)] = false; show(); } }); });
+  if (RELAY) { try { const w = new WebSocket(RELAY + '/?room=ZZZZZ&role=g'); const t = setTimeout(() => { res['Own relay'] = false; show(); w.close(); }, 5000); w.onmessage = () => { clearTimeout(t); res['Own relay'] = true; show(); w.close(); }; w.onerror = () => { clearTimeout(t); res['Own relay'] = false; show(); }; } catch { res['Own relay'] = false; show(); } }
 }
 function duoHost() {
   netClose(); net.role = 'host'; G.duoCode = newCode();
@@ -3634,13 +3717,14 @@ function duoHost() {
     }
     hostRelay();
   })();
+  mqHost();
   renderDuo();
 }
 function duoJoin(code) {
   code = String(code || '').trim().toUpperCase(); if (code.length !== 5) { duoStatus('Type the 5-letter code from your partner.'); return; }
   netClose(); net.role = 'guest'; net.tries = 0; G.duoCode = code; duoStatus('Connecting…'); renderDuo();
   if (DUO_TEST) { const c = bcConn(code, 'g'); netWire(c); c.knock(); return; }
-  if (RELAY) joinRelay(); else duoDial();
+  if (RELAY) joinRelay(); else mqJoin();
 }
 function duoStatus(t) { G.duoStat = t; const el = $('dstat'); if (el) el.textContent = t; }
 function renderDuo() {
@@ -5848,7 +5932,7 @@ if (OWNER) {
 $('play').onclick = () => { G.lastSR = null; newGame(false); };
 const again = () => (G.duoEnded && net.open ? duoToLobby() : G.lastSR ? startSpeedrun(G.lastSR) : isFF2() ? playEvent2() : G.event ? playEvent() : newGame()); $('again').onclick = again; $('again2').onclick = again;
 $('srb').onclick = openSR;
-$('duob').onclick = () => { audio.init(); audio.ui(); showOnly('duo'); renderDuo(); duoStatus(G.duoStat || ''); };
+$('duob').onclick = () => { audio.init(); audio.ui(); showOnly('duo'); renderDuo(); duoStatus(G.duoStat || ''); duoNetCheck(); };
 $('dhost').onclick = () => { audio.ui(); duoHost(); }; $('djoin').onclick = () => { audio.ui(); duoJoin($('dcode').value); };
 $('dcode').onkeydown = ev => { ev.stopPropagation(); if (ev.key === 'Enter') duoJoin($('dcode').value); };
 $('dstart').onclick = () => { if (net.open && net.role === 'host') duoBegin(); };
