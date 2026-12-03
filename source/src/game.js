@@ -3506,10 +3506,11 @@ const DUO_TEST = location.search.includes('duotest'), RIFT = MAIN + 5;
 const net = { conn: null, open: false, peer: null, role: null, partner: '', send(o) { if (this.open && this.conn) { try { this.conn.send(o); } catch { /* dropped */ } } } };
 const remote = { pos: new THREE.Vector3(0, 0, 14), tgt: new THREE.Vector3(0, 0, 14), yaw: 0, sw: 0, hp: 100, maxHp: 100, down: false, mesh: null, blade: null };
 const myName = () => (PL ? PL.name : 'Player');
-function netClose() { clearTimeout(net.wait); net.tries = 0; net.run = (net.run || 0) + 1; if (net.role === 'host' && G.duoCode && !DUO_TEST) SIGP('close', { code: G.duoCode }).catch(() => {}); try { if (net.conn) net.conn.close(); } catch { /* gone */ } Object.assign(net, { conn: null, open: false, peer: null, role: null, partner: '' }); }
-function netWire(c) {
+function netClose() { clearTimeout(net.wait); for (const k of ['relayH', 'relayG']) { if (net[k] && net[k] !== net.conn) try { net[k].close(); } catch { /* gone */ } net[k] = null; } net.tries = 0; net.run = (net.run || 0) + 1; if (net.role === 'host' && G.duoCode && !DUO_TEST) SIGP('close', { code: G.duoCode }).catch(() => {}); try { if (net.conn) net.conn.close(); } catch { /* gone */ } Object.assign(net, { conn: null, open: false, peer: null, role: null, partner: '' }); }
+function netWire(c, isOpen = false) {
   net.conn = c;
-  c.on('open', () => { if (net.conn !== c) return; net.open = true; clearTimeout(net.wait); net.send({ t: 'hello', name: myName() }); renderDuo(); });
+  const opened = () => { if (net.conn !== c) return; net.open = true; clearTimeout(net.wait); net.send({ t: 'hello', name: myName() }); renderDuo(); };
+  c.on('open', opened); if (isOpen) opened();
   c.on('data', m => { try { duoMsg(m); } catch (err) { console.error(err); } });
   const gone = () => {
     if (net.conn !== c) return;
@@ -3550,7 +3551,7 @@ function duoRetry() {
   if (net.role !== 'guest' || net.open) return;
   net.tries = (net.tries || 0) + 1;
   if (net.tries <= 2) { duoStatus(`Connecting… (try ${net.tries + 1})`); try { if (net.conn) net.conn.close(); } catch { /* gone */ } net.conn = null; setTimeout(() => duoDial(), 600); }
-  else duoStatus('Could not reach your partner. Check the code. If it still fails, one of your networks is blocking direct connections (school Wi-Fi often does).');
+  else duoStatus(RELAY ? 'Could not reach your partner. Check the code and that they are still on the HOST screen.' : 'Could not reach your partner. Your network is blocking direct connections, and the Duo relay server is not set up yet.');
 }
 // guest: make an offer, post it, wait for the host's answer
 async function duoDial() {
@@ -3591,15 +3592,47 @@ async function duoListen() {
     await sleep(net.open ? 4000 : 1500);
   }
 }
+// ---- relay: when school or home networks block direct connections, both players connect out to a small WebSocket
+// relay server instead (duo-relay/ in the repo, set as DUO_RELAY on Vercel). The game tries the relay first and
+// falls back to a direct connection if the relay is missing or unreachable.
+const RELAY = (() => { let u = String(window.AS_RELAY || '').trim(); if (!u) return ''; if (!/^wss?:\/\//.test(u)) u = 'wss://' + u.replace(/^https?:\/\//, ''); return u.replace(/\/+$/, ''); })();
+function relayConn(code, role) {
+  const h = {}; let shut = false, opened = false; const fire = (k, v) => { if (h[k]) h[k](v); };
+  let ws; try { ws = new WebSocket(`${RELAY}/?room=${code}&role=${role}&name=${encodeURIComponent(myName())}`); } catch { setTimeout(() => fire('error', 'down'), 0); return { relay: true, on(k, f) { h[k] = f; }, send() {}, close() {} }; }
+  const c = { relay: true, err: '', on(k, f) { h[k] = f; }, send(o) { if (ws.readyState === 1) ws.send(JSON.stringify(o)); }, close() { shut = true; try { ws.close(); } catch { /* gone */ } } };
+  ws.onmessage = ev => { let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (m && m.sys) { if (m.sys === 'open') { opened = true; if (m.other) net.partner = m.other; fire('open'); } else if (m.sys === 'gone') fire('close'); else if (m.sys === 'hosting') fire('hosting'); else if (m.sys === 'error') { c.err = m.msg; fire('error', m.msg); } return; }
+    fire('data', m); };
+  ws.onclose = () => { if (!shut) fire(opened ? 'close' : 'error', c.err || 'down'); };
+  ws.onerror = () => { /* onclose follows */ };
+  return c;
+}
+function hostRelay(tries = 0) {
+  if (!RELAY || net.role !== 'host' || net.open) return;
+  const c = relayConn(G.duoCode, 'h'), code = G.duoCode; net.relayH = c; let paired = false;
+  c.on('hosting', () => { net.relayUp = true; duoStatus('Waiting for your partner to join…'); });
+  c.on('open', () => { if (net.open || net.role !== 'host') { c.close(); return; } paired = true; if (net.conn && net.conn !== c) try { net.conn.close(); } catch { /* gone */ } netWire(c, true); });
+  const down = () => { if (paired || net.role !== 'host' || G.duoCode !== code || net.relayH !== c) return; net.relayUp = false; if (tries < 4) setTimeout(() => hostRelay(tries + 1), 1500 * (tries + 1)); };
+  c.on('error', down); c.on('close', down);
+}
+function joinRelay() {
+  const c = relayConn(G.duoCode, 'g'); net.relayG = c; let done = false;
+  const direct = () => { if (done) return; done = true; c.close(); if (net.role === 'guest' && !net.open) { duoStatus('Trying a direct connection…'); duoDial(); } };
+  c.on('open', () => { if (done) return; done = true; netWire(c, true); });
+  c.on('error', direct); c.on('close', direct);
+  clearTimeout(net.wait); net.wait = setTimeout(direct, 8000);
+}
 function duoHost() {
   netClose(); net.role = 'host'; G.duoCode = newCode();
   duoStatus('Starting…');
   if (DUO_TEST) { netWire(bcConn(G.duoCode, 'h')); duoStatus('Waiting for your partner to join…'); renderDuo(); return; }
+  // listen both ways at once: the relay (works on locked-down networks) and a direct WebRTC connection; whichever links first wins
   (async () => {
     for (let i = 0; i < 4; i++) {
-      try { await SIGP('host', { code: G.duoCode }); duoStatus('Waiting for your partner to join…'); renderDuo(); duoListen(); return; }
-      catch (err) { if (err.status === 409) { G.duoCode = newCode(); renderDuo(); continue; } duoStatus(err.status === 401 ? 'Sign in to play online.' : 'Could not reach the online server. Try again.'); return; }
+      try { await SIGP('host', { code: G.duoCode }); if (!net.relayUp) duoStatus('Waiting for your partner to join…'); renderDuo(); duoListen(); break; }
+      catch (err) { if (err.status === 409) { G.duoCode = newCode(); renderDuo(); continue; } if (!RELAY) duoStatus(err.status === 401 ? 'Sign in to play online.' : 'Could not reach the online server. Try again.'); break; }
     }
+    hostRelay();
   })();
   renderDuo();
 }
@@ -3607,7 +3640,7 @@ function duoJoin(code) {
   code = String(code || '').trim().toUpperCase(); if (code.length !== 5) { duoStatus('Type the 5-letter code from your partner.'); return; }
   netClose(); net.role = 'guest'; net.tries = 0; G.duoCode = code; duoStatus('Connecting…'); renderDuo();
   if (DUO_TEST) { const c = bcConn(code, 'g'); netWire(c); c.knock(); return; }
-  duoDial();
+  if (RELAY) joinRelay(); else duoDial();
 }
 function duoStatus(t) { G.duoStat = t; const el = $('dstat'); if (el) el.textContent = t; }
 function renderDuo() {

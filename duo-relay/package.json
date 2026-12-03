@@ -1,0 +1,8 @@
+{
+  "name": "aftershock-duo-relay",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "ws": "^8.18.0" }
+}
