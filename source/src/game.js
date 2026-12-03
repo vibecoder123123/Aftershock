@@ -3624,7 +3624,8 @@ function joinRelay() {
 }
 // ---- public relays: free public MQTT brokers (no sign-up, no server of our own) pass Duo messages when a network blocks
 // direct connections. The host listens on every broker it can reach; the guest tries them one by one, then falls back to direct.
-const MQ_BROKERS = window.AS_MQ || ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
+// (test.mosquitto.org was dropped: the owner's network blocks it, while EMQX and HiveMQ get through)
+const MQ_BROKERS = window.AS_MQ || ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 const MQ_PRE = 'aftershock-duo/v1/';
 // a minimal MQTT 3.1.1 client over WebSocket: connect, subscribe, publish (QoS 0), keep-alive
 function mqClient(url, onMsg) {
