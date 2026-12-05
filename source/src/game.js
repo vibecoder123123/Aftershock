@@ -949,7 +949,7 @@ function aimDir(out) { return out.set(0, 0, -1).applyQuaternion(camera.quaternio
 function center(e, out) { return out.set(e.p.x, e.p.y + e.cy, e.p.z); }
 
 function addStyle(x) { style = clamp(style + x, 0, 125); comboT = 3; if (style >= 110) achieve('ss'); }
-function damage(e, amt, opt = {}) {
+function damage0(e, amt, opt = {}) {
   if (e.dead || e.spawn > 0) return false;
   if (e.under && !opt.strike) return false;
   if (e.type === 'bulwark' && !opt.strike && !opt.ignoreShield) {
@@ -1673,7 +1673,7 @@ function hurt(d, src) {
   if (P.inv > 0 || snap || G.mode !== 'play') return false;
   if (P.dashT > 0) { return false; }
   G.roomHit = true; if (G.boss) G.bossHit = true;
-  P.hp -= d * (G.duo ? .85 : 1 + (chapter() - 1) * (G.event ? .022 : .018)) * P.S.armor; P.inv = .5; hurtFlash = 1; addTrauma(.55); style = Math.max(0, style - 22); audio.hurt();
+  P.hp -= (apHas('paradox') ? 1.4 : 1) * d * (G.duo ? .85 : 1 + (chapter() - 1) * (G.event ? .022 : .018)) * P.S.armor; P.inv = .5; hurtFlash = 1; addTrauma(.55); style = Math.max(0, style - 22); audio.hurt();
   if (src) { const a = Math.atan2(src.x - P.pos.x, src.z - P.pos.z) - P.yaw; showDir(a); }
   if (P.hp <= 0) { P.hp = 0; die(); }
   return true;
@@ -2535,7 +2535,7 @@ function renderEvShop() {
   });
 }
 function shopTab(t) {
-  G.shopTab = t; for (const [k, id] of [['std', 'tstd'], ['wp', 'twp'], ['case', 'tcase'], ['ev', 'tev']]) $(id).style.display = t === k ? '' : 'none';
+  G.shopTab = t; for (const [k, id] of [['std', 'tstd'], ['wp', 'twp'], ['case', 'tcase'], ['ap', 'tap'], ['ev', 'tev']]) $(id).style.display = t === k ? '' : 'none';
   document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('sel', b.dataset.tab === t));
   $('tabnew').style.display = ev.fresh.length ? '' : 'none';
 }
@@ -2705,10 +2705,98 @@ function renderShop() {
       b.onclick = () => buy(k, c.id); el.appendChild(b);
     }
   }
-  renderEvShop(); renderWeapons(); renderCases(); $('tabnew').style.display = ev.fresh.length ? '' : 'none';
+  renderEvShop(); renderWeapons(); renderCases(); renderAppraise(); $('tabnew').style.display = ev.fresh.length ? '' : 'none';
 }
 /* ---------- weapons tab and cases ---------- */
 const RAR = { m: ['MYTHIC', '#ff5a7a'], d: ['DEFAULT', '#8ea4b8'], c: ['COMMON', '#9fb0c2'], r: ['RARE', '#4b8bff'], e: ['EPIC', '#b45bff'], l: ['LEGENDARY', '#ffc23a'] };
+/* ---------- appraisals: a random trait rolled onto each weapon, 50 shards a roll ---------- */
+const APPR = {
+  dull: { n: 'Dull', r: 'c', d: .9, t: '−10% damage' },
+  clumsy: { n: 'Clumsy', r: 'c', s: .9, t: '−10% attack speed' },
+  balanced: { n: 'Balanced', r: 'c', d: 1.05, t: '+5% damage' },
+  keen: { n: 'Keen', r: 'r', d: 1.12, t: '+12% damage' },
+  swift: { n: 'Swift', r: 'r', s: 1.12, t: '+12% attack speed' },
+  heavy: { n: 'Heavy', r: 'r', d: 1.3, s: .85, t: '+30% damage, −15% attack speed' },
+  vampiric: { n: 'Vampiric', r: 'e', t: 'Hits heal you for 3% of the damage they deal' },
+  executioner: { n: 'Executioner', r: 'e', t: '+60% damage to enemies under 35% health' },
+  frenzied: { n: 'Frenzied', r: 'e', t: 'Each hit in quick succession adds +3% attack speed, up to +36%' },
+  godly: { n: 'Godly', r: 'l', d: 1.22, s: 1.15, t: '+22% damage, +15% attack speed' },
+  stormcaller: { n: 'Stormcaller', r: 'l', t: 'Every 6th hit calls lightning down on the target for 3× damage' },
+  shattering: { n: 'Shattering', r: 'l', d: 1.08, t: '+8% damage. Kills explode and hit everything within 6 m for 60% of the killing blow' },
+  paradox: { n: 'Paradox', r: 'm', t: 'Every hit lands a second time half a second later, at full damage', bad: 'You take 40% more damage' },
+  lastbreath: { n: 'Last Breath', r: 'm', t: 'The lower your health, the harder you hit: up to 4× damage near 1 HP', bad: 'Your health slowly drains during fights (never below 1)' },
+};
+const APPR_W = { c: 55, r: 30, e: 12, l: 2.9, m: .1 }, APPR_COST = 50;
+const apprW = id => APPR_W[APPR[id].r] / Object.values(APPR).filter(a => a.r === APPR[id].r).length;
+inv.appr = store.get('appr', {});
+function rollAppr() { let x = Math.random() * 100; for (const id in APPR) { x -= apprW(id); if (x <= 0) return id; } return 'balanced'; }
+const apprId = h => inv.appr[h === 'm' ? curM() : curR()];
+const apHas = id => inv.appr[curM()] === id || inv.appr[curR()] === id;
+function apSpeed(h) {
+  const id = apprId(h), A = APPR[id]; if (!A) return 1; let s = A.s || 1;
+  if (id === 'frenzied' && G.frz && G.frz[h] && G.t - G.frz[h].t < 1.5) s *= 1 + .03 * G.frz[h].n;
+  return s;
+}
+function damage(e, amt, opt = {}) {
+  if (opt.remote || opt.ap) return damage0(e, amt, opt);
+  const h = opt.gun ? 'r' : 'm', id = apprId(h), A = APPR[id];
+  if (!A) return damage0(e, amt, opt);
+  amt *= A.d || 1;
+  if (id === 'executioner' && e.hp < e.maxHp * .35) amt *= 1.6;
+  if (id === 'lastbreath') amt *= 1 + 3 * clamp(1 - P.hp / P.S.maxHp, 0, 1) ** 1.5;
+  const hit = damage0(e, amt, opt); if (!hit) return hit;
+  if (id === 'vampiric' && !P.down) P.hp = Math.min(P.S.maxHp, P.hp + Math.min(12, amt * .03));
+  else if (id === 'frenzied') { const f = G.frz || (G.frz = {}), q = f[h] || (f[h] = { n: 0, t: -9 }); q.n = G.t - q.t < 1.5 ? Math.min(12, q.n + 1) : 1; q.t = G.t; }
+  else if (id === 'stormcaller' && !opt.tick) {
+    G.stormN = (G.stormN || 0) + 1;
+    if (G.stormN % 6 === 0 && !e.dead) {
+      const c = center(e, new THREE.Vector3()), top = c.clone().add(new THREE.Vector3(rnd(-2, 2), 16, rnd(-2, 2))), mid = c.clone().lerp(top, .5).add(new THREE.Vector3(rnd(-1.5, 1.5), 0, rnd(-1.5, 1.5)));
+      fx.tracer(top, mid, false, .09); fx.tracer(mid, c, false, .09); fx.flash(c, ARCC, 120, .2); fx.spark(c, 18, ARCC, 12, .1, 8, .45); fx.star(c, 4, ARCC, .1); audio.zap();
+      damage0(e, amt * 2, { strike: opt.strike, gun: opt.gun, ignoreShield: true, ap: 1 });
+    }
+  }
+  else if (id === 'shattering' && e.dead) {
+    const c = center(e, new THREE.Vector3()); fx.ring(c, .5, 6, .4, fxC); fx.burst(c, 22, ICE, 12, .25); audio.crack();
+    for (const o of enemies) if (o !== e && !o.dead && Math.hypot(o.p.x - e.p.x, o.p.z - e.p.z) < 6 + o.r) damage0(o, amt * .6, { ignoreShield: true, strike: opt.strike, ap: 1 });
+  }
+  else if (id === 'paradox' && !opt.tick && !opt.echo) later(.5, () => { if (e.dead) return; const c = center(e, new THREE.Vector3()); fx.star(c, 3.4, HARD, .12); fx.spark(c, 8, HARD, 7, .08, 0, .35); damage0(e, amt, { strike: opt.strike, gun: opt.gun, ignoreShield: opt.ignoreShield, ap: 1, echo: true }); });
+  return hit;
+}
+function apprLine(id, big) {
+  const A = APPR[id]; if (!A) return '<span class="apnone">NOT APPRAISED</span>';
+  return `<span class="aptag" style="--rc:${RAR[A.r][1]}">${A.n.toUpperCase()} · ${RAR[A.r][0]}</span>${big ? `<p>${A.t}</p>${A.bad ? `<p class="apbad">DRAWBACK: ${A.bad}</p>` : ''}` : ''}`;
+}
+let apRolling = false;
+function renderAppraise() {
+  const list = [...Object.keys(MELEE).filter(id => (id !== 'windburst' || WB_OK) && owned('mw', id)).map(id => ['mw', id]), ...Object.keys(RANGED).filter(id => owned('rw', id)).map(id => ['rw', id])];
+  if (!G.apSel || !list.some(([, id]) => id === G.apSel)) G.apSel = curM();
+  const sel = G.apSel, W = W_OF(sel), A = APPR[inv.appr[sel]], poor = !OWNER && inv.shards < APPR_COST;
+  const odds = ['c', 'r', 'e', 'l', 'm'].map(r => `<div class="aprar" style="--rc:${RAR[r][1]}"><h5>${RAR[r][0]} <b>${APPR_W[r]}%</b></h5>${Object.entries(APPR).filter(([, a]) => a.r === r).map(([, a]) => `<div><b>${a.n}</b><small>${a.t}${a.bad ? ` <i>· ${a.bad}</i>` : ''}</small></div>`).join('')}</div>`).join('');
+  $('tap').innerHTML = `<div class="apmain" style="--rc:${A ? RAR[A.r][1] : '#8ea4b8'}"><div class="apic">${ICON[sel === 'scatter' ? 'gun' : sel] || ICON.katana}</div><div class="apinfo"><small>${MELEE[sel] ? 'MELEE · RIGHT HAND' : 'RANGED · LEFT HAND'}</small><h4 id="apname">${A ? A.n + ' ' : ''}${W.name}</h4><div id="apres">${apprLine(inv.appr[sel], true)}</div></div>
+    <button class="btn main${poor ? ' poor' : ''}" id="apgo">APPRAISE · ${OWNER ? 'FREE' : `${octa('#0b1018')}${APPR_COST}`}</button></div>
+    <p class="dnote">Appraising rolls a random trait onto this weapon and replaces the one it has. Some are bad. Mythic traits are 0.1% and come with a drawback.</p>
+    <div class="aplist">${list.map(([k, id]) => { const a = APPR[inv.appr[id]]; return `<button class="apw${id === sel ? ' on' : ''}" data-ap="${id}" style="--rc:${a ? RAR[a.r][1] : 'rgba(255,255,255,.15)'}"><div class="apwi">${ICON[id === 'scatter' ? 'gun' : id] || ICON.katana}</div><b>${W_OF(id).name}</b><small>${a ? a.n.toUpperCase() : '—'}</small></button>`; }).join('')}</div>
+    <h3>ALL TRAITS</h3><div class="apodds">${odds}</div>`;
+  $('tap').querySelectorAll('.apw').forEach(b => { b.onclick = () => { if (apRolling) return; G.apSel = b.dataset.ap; audio.ui(); renderAppraise(); }; });
+  $('apgo').onclick = () => appraise(sel);
+}
+function appraise(id) {
+  if (apRolling) return;
+  if (!OWNER && inv.shards < APPR_COST) { audio.empty(); return; }
+  if (!OWNER) { inv.shards -= APPR_COST; store.set('shards', inv.shards); $('bal').innerHTML = `${octa('#fff')}${inv.shards.toLocaleString()} SHARDS`; $('mbal').innerHTML = $('bal').innerHTML; }
+  const res = rollAppr(), keys = Object.keys(APPR).filter(k => APPR[k].r !== 'm'), box = $('tap').querySelector('.apmain'); apRolling = true; $('apgo').classList.add('poor');
+  let n = 0; const steps = 16;
+  const tick = () => {
+    if (n < steps) {
+      const k = keys[Math.floor(Math.random() * keys.length)], a = APPR[k]; box.style.setProperty('--rc', RAR[a.r][1]); $('apres').innerHTML = apprLine(k, false); audio.tick(); n++;
+      setTimeout(tick, 45 + n * n * 1.4); return;
+    }
+    inv.appr[id] = res; store.set('appr', inv.appr); apRolling = false; const A = APPR[res];
+    if (A.r === 'm') { audio.shatter(30); audio.chime(); } else if (A.r === 'l') { audio.chime(); audio.pick(); } else if (A.r === 'e') audio.chime(); else audio.pick();
+    renderAppraise(); renderWeapons(); const m = $('tap').querySelector('.apmain'); m.classList.add('apflash', 'ap-' + A.r);
+  };
+  tick();
+}
 const REFUND = { c: 15, r: 35, e: 60, l: 100 };
 const SELL = { r: 25, e: 55, l: 110 }; // spare weapons sell for a fraction of what a case costs
 const CASES = {
@@ -2732,7 +2820,7 @@ function renderWeapons() {
   const card = (k, id, W) => {
     const own = owned(k, id), on = inv.eq[k] === id, r = W.r || 'd', labs = k === 'mw' ? ['DAMAGE', 'SPEED', 'REACH'] : ['DAMAGE', 'FIRE RATE', 'RANGE'], sp = inv.spare[id] || 0;
     const sell = sp && SELL[r] ? `<em class="wsell" data-sell="${id}">${sp} SPARE · SELL ${octa('#fff')}${SELL[r]}</em>` : '';
-    return `<button class="wpi${on ? ' on' : ''}${own ? '' : ' lock'}" data-wk="${k}" data-id="${id}" style="--rc:${RAR[r][1]}"><div class="wpic">${ICON[id === 'scatter' ? 'gun' : id] || ICON.katana}</div><div class="wpt"><b>${W.name}</b><small>${W.kind}</small><small><em>${RAR[r][0]}</em></small></div><span>${on ? 'EQUIPPED' : own ? 'EQUIP' : 'LOCKED'}</span>
+    return `<button class="wpi${on ? ' on' : ''}${own ? '' : ' lock'}" data-wk="${k}" data-id="${id}" style="--rc:${RAR[r][1]}"><div class="wpic">${ICON[id === 'scatter' ? 'gun' : id] || ICON.katana}</div><div class="wpt"><b>${APPR[inv.appr[id]] ? APPR[inv.appr[id]].n + ' ' : ''}${W.name}</b><small>${W.kind}</small><small><em>${RAR[r][0]}</em>${APPR[inv.appr[id]] ? ` · <em style="color:${RAR[APPR[inv.appr[id]].r][1]}">${APPR[inv.appr[id]].n.toUpperCase()}</em>` : ''}</small></div><span>${on ? 'EQUIPPED' : own ? 'EQUIP' : 'LOCKED'}</span>
       <div class="wpb">${W.bars.map((v, i) => `<div><small>${labs[i]}</small><i>${[0, 1, 2, 3, 4].map(j => `<u class="${j < v ? 'f' : ''}"></u>`).join('')}</i></div>`).join('')}</div><p>${W.desc}${own ? '' : ' <em>Find it in the Weapon Case.</em>'}</p>${sell}</button>`;
   };
   const show = ([id]) => id !== 'windburst' || WB_OK;
@@ -3128,10 +3216,11 @@ function updatePlayer(dtP, real) {
   const r = Math.hypot(P.pos.x, P.pos.z), LM = lim() - .8; if (r > LM && !(G.walk && G.walk.big && G.walk.open)) { P.pos.x *= LM / r; P.pos.z *= LM / r; } if (G.walk && G.walk.open) clampWalk(P.pos, .8);
   if (P.grounded && l > .5 && (f || s)) P.bob += dtP * 11;
 
-  P.slashCd -= real; P.shotCd -= real; P.inv -= real; P.dashGap -= real;
+  P.slashCd -= real * apSpeed('m'); P.shotCd -= real * apSpeed('r'); P.inv -= real; P.dashGap -= real;
   if (P.dashN > S.dashes) P.dashN = S.dashes;
   if (P.dashN < S.dashes) { P.dashCd -= real; if (P.dashCd <= 0) { P.dashN++; P.dashCd = P.dashN < S.dashes ? S.dashCd : 0; } } else P.dashCd = 0;
   for (let i = 0; i < 3; i++) { const d = $('d' + i); d.style.display = i < S.dashes ? '' : 'none'; d.classList.toggle('f', i < P.dashN); }
+  if (apHas('lastbreath') && G.mode === 'play' && !P.down && P.hp > 1 && enemies.some(o => !o.dead && o.spawn <= 0)) P.hp = Math.max(1, P.hp - 1.5 * real);
   if (P.reload > 0) { P.reload -= real; if (P.reload <= 0) { P.ammo = magOf(); audio.reload(); } }
   else if (P.ammo <= 0 && !['flame', 'ice', 'chakram'].includes(curR())) { P.reload = reloadOf(); }
   P.bloom = Math.max(0, (P.bloom || 0) - real * (act('shoot') ? .01 : .08));
