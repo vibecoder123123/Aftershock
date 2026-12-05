@@ -627,7 +627,7 @@ const MELEE = {
   dagger: { name: 'Dagger', r: 'r', bars: [2, 5, 1], kind: 'QUICK STABS', dmg: .55, cd: .5, range: -.9, cone: .2, arc: .7, desc: 'Very fast and short. Hits from behind deal double damage. The third stab is a flurry of three.' },
   spear: { name: 'Spear', r: 'e', bars: [4, 2, 5], kind: 'LONG THRUST', dmg: 1.65, cd: 1.25, range: 3.2, cone: .38, arc: .9, desc: 'A narrow thrust with huge reach that hits every enemy in the line. The third thrust lunges you forward through them.' },
   claws: { name: 'Claws', r: 'r', bars: [2, 5, 1], kind: 'LIFESTEAL RAKE', dmg: .46, cd: .42, range: -1.1, cone: .22, arc: .7, desc: 'Fast rakes at close range. Every hit heals you a little. The third rake hits three times.' },
-  greatsword: { name: 'Greatsword', r: 'e', bars: [5, 1, 4], kind: 'HEAVY CLEAVER', dmg: 2.1, cd: 1.9, range: .8, cone: -.15, arc: 1.35, desc: 'Huge, slow, wide swings. The third swing is an overhead cleave that sends a shockwave racing along the ground.' },
+  greatsword: { name: 'Greatsword', r: 'l', bars: [5, 1, 4], kind: 'HEAVY CLEAVER', dmg: 2.1, cd: 1.9, range: .8, cone: -.15, arc: 1.35, desc: 'Huge, slow, wide swings. The third swing is an overhead cleave that sends a shockwave racing along the ground.' },
   windburst: { name: 'Windburst Mace', r: 'm', bars: [5, 2, 2], kind: 'FALLING SMASH', dmg: 2, cd: 2, range: -.5, cone: .08, arc: .9, desc: 'Hit an enemy while you are falling, before you land, for a Windburst: a smash that grows with the fall, blasts everything nearby and launches you back up. Chain them. Exclusive.' },
   scythe: { name: 'War Scythe', r: 'e', bars: [3, 2, 5], kind: 'WIDE REAPER', dmg: 1.15, cd: 1.5, range: 1.6, cone: -.55, arc: 1.4, desc: 'Long reach and a huge sweep that hits everything around you. The third swing spins a full circle. Kills heal you a little.' },
 };
@@ -2715,8 +2715,8 @@ const CASES = {
   weapon: { name: 'Weapon Case', price: 150, tint: '#ff9a3a', blurb: 'New weapons for both hands.', items: [
     { t: 'sh', r: 'c', w: 50, min: 35, max: 85 },
     ...['rifle', 'flame', 'arc', 'ice'].map(id => ({ t: 'w', k: 'rw', id, r: 'r', w: 8.5 })), ...['dagger', 'claws'].map(id => ({ t: 'w', k: 'mw', id, r: 'r', w: 8.5 })),
-    ...['mace', 'scythe', 'spear', 'greatsword'].map(id => ({ t: 'w', k: 'mw', id, r: 'e', w: 2.2 })), ...['grenade', 'chakram'].map(id => ({ t: 'w', k: 'rw', id, r: 'e', w: 2.2 })),
-    { t: 'w', k: 'rw', id: 'railbow', r: 'l', w: .9 }] },
+    ...['mace', 'scythe', 'spear'].map(id => ({ t: 'w', k: 'mw', id, r: 'e', w: 2.2 })), ...['grenade', 'chakram'].map(id => ({ t: 'w', k: 'rw', id, r: 'e', w: 2.2 })),
+    { t: 'w', k: 'rw', id: 'railbow', r: 'l', w: .9 }, { t: 'w', k: 'mw', id: 'greatsword', r: 'l', w: .9 }] },
   colour: { name: 'Colour Case', price: 100, tint: '#7ad8ff', blurb: 'Colours you cannot buy. Each one works on your blade and your shatter.', items: [
     ...['slate', 'moss', 'sand'].map(id => ({ t: 'c', id, r: 'c', w: 18 })), ...['toxic', 'sunset', 'ocean'].map(id => ({ t: 'c', id, r: 'r', w: 10 })),
     ...['obsidian', 'bloodmoon'].map(id => ({ t: 'c', id, r: 'e', w: 6 })), ...['galaxy', 'solar'].map(id => ({ t: 'c', id, r: 'l', w: 2 }))] },
