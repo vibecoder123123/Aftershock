@@ -967,7 +967,14 @@ function damage0(e, amt, opt = {}) {
   if (e.frozenT > 0) amt *= 1.25;
   if (e.ev2 === 2) amt *= e.vulT > 0 ? 2 : e.crownUp ? .5 : 1;
   if (e.ev2 === 0 && e.shallow) amt *= .55;
-  if (e.ev2 === 1) { if (e.stun > 0) amt *= 1.5; if (e.echoT > 0) e.echoT = Math.min(e.echoT, .01); }
+  if (e.ev2 === 1) {
+    if (e.echoT > 0) e.echoT = Math.min(e.echoT, .01);
+    if (!inLight(e.p.x, e.p.z, e.r * .5) || e.parts.lb.position.y < -3) { // only the light can hurt it
+      if (!opt.tick && G.t - (e.immT || -9) > .3) { e.immT = G.t; number(center(e, new THREE.Vector3()), 'DARK', false, '#7d8aa0'); fx.spark(v1.set(e.p.x, 5, e.p.z), 6, RIMC, 3, .08, 0, .4); if (!G.llHint) { G.llHint = 1; hint('Lightless only takes damage in the <b>light</b>. Lure it to a lit crystal — the light burns it.'); } }
+      return false;
+    }
+    amt *= 1.25;
+  }
   if (e.boss !== undefined && !opt.strike && !opt.remote) amt *= P.S.bossDmg;
   if (e.puppet) { // the partner's screen owns this boss: show the hit here and send it over
     e.flash = 1; e.bodies.forEach(m => { m.material = flashMat; }); e.flashT = .05; e.lastHit = G.t; e.hp = Math.max(1, e.hp - amt);
@@ -4314,7 +4321,7 @@ const FF2_HINT = [
 ];
 const FF2_NAMES = ['The Deep', 'Lightless', 'The Long Night'];
 // time limits for the "beat the boss quickly" quests, in seconds from the boss appearing
-const FF2_TIME = [70, 95, 100];
+const FF2_TIME = [70, 130, 120];
 
 /* ---------- maps ---------- */
 const ff2 = { lamps: [], walls: [], panels: [], shrines: [], cracks: [], shadows: [], lights: [], ribbons: [], pylons: [], hole: null, portal: null, water: null, floes: [], drop: null, statues: [] };
@@ -4558,7 +4565,7 @@ function lamp(x, z) {
 const lampLive = L => (L.node === 'c' ? !(G.walk && G.walk.open) : L.node === undefined || !G.walk ? true : !!G.walk.nodes[L.node].on && G.walk.open);
 function lightLamp(L, by) {
   if (L.lit || !lampLive(L)) return false;
-  L.lit = true; L.burn = G.boss && G.boss.ev2 === 1 && G.boss.p2 ? 10 : 0; audio.chime(); fx.spark(v1.set(L.x, 2, L.z), 20, LAMPC, 6, .1, -2, .8); fx.ring(v1.set(L.x, .1, L.z), .5, 6, .5, LAMPC);
+  L.lit = true; L.drain = 0; L.burn = G.boss && G.boss.ev2 === 1 && G.boss.p2 ? 10 : 0; audio.chime(); fx.spark(v1.set(L.x, 2, L.z), 20, LAMPC, 6, .1, -2, .8); fx.ring(v1.set(L.x, .1, L.z), .5, 6, .5, LAMPC);
   if (evOk()) { ev2.lit++; ev2Check(); } return true;
 }
 // each stage the area changes a little, so you can feel the descent
@@ -4891,7 +4898,7 @@ function ff2Ambient(real, dtW) {
     for (const L of ff2.lamps) {
       const live = lampLive(L); if (L.lit && L.burn > 0) { L.burn -= real; if (L.burn <= 0) { L.lit = false; fx.spark(v1.set(L.x, 2, L.z), 14, LAMPD, 3, .1, 0, .6); } }
       L.k = lerp(L.k, L.lit ? 1 : 0, clamp(real * 4, 0, 1)); if (L.lit) litN++;
-      L.core.color.copy(LAMPD).lerp(LAMPC, L.k).multiplyScalar(live ? 1 : .4); L.pool.material.opacity = L.k * (.42 + Math.sin(G.t * 3 + L.x) * .05);
+      L.core.color.copy(LAMPD).lerp(LAMPC, L.k * (1 - (L.drain || 0) / 7 * .7)).multiplyScalar(live ? 1 : .4); L.pool.material.opacity = L.k * (.42 + Math.sin(G.t * 3 + L.x) * .05);
       if (!L.lit && live && Math.random() < real * .5) fx.spark(v1.set(L.x + rnd(-.5, .5), rnd(1, 3), L.z + rnd(-.5, .5)), 1, LAMPC, .4, .05, 0, .5);
     }
     G.litN = litN;
@@ -4915,13 +4922,13 @@ function ff2Ambient(real, dtW) {
 BOSSES[MAIN + 5] = BOSSES[MAIN + 4]; // the Rift slot (Duo uses its own bosses)
 BOSSES.push(
   { name: 'THE DEEP', type: 0, ev2: 0, hp: 8600, r: 1.9, moves: ['bite', 'laser', 'dive', 'arc', 'roar', 'bite', 'summon', 'dive', 'laser', 'roar'] },
-  { name: 'LIGHTLESS', type: 1, ev2: 1, hp: 16000, r: 2.4, moves: ['swipe', 'grasp', 'lightsout', 'swipe', 'echo', 'grasp', 'summon', 'swipe'] },
-  { name: 'THE LONG NIGHT', type: 2, ev2: 2, hp: 19000, r: 5.6, moves: ['starfall', 'orbs', 'eclipse', 'starfall', 'dawn', 'orbs', 'summon', 'eclipse'] },
+  { name: 'LIGHTLESS', type: 1, ev2: 1, hp: 15000, r: 2.4, moves: ['swipe', 'blink', 'hands', 'drip', 'swipe', 'devour', 'tide', 'grasp', 'blink', 'echo', 'hands', 'lightsout', 'summon', 'drip', 'tide'] },
+  { name: 'THE LONG NIGHT', type: 2, ev2: 2, hp: 19000, r: 5.6, moves: ['starfall', 'constellation', 'aurora', 'eclipse', 'moonfall', 'orbs', 'constellation', 'starfall', 'dawn', 'aurora', 'summon', 'moonfall'] },
 );
 BOSS_FX[MAIN + 5] = BOSS_FX[MAIN + 4];
 BOSS_FX.push({ c: 0x6fd8ff, orb: 'icicle', tg: -5 }, { c: 0xd8e6ff, orb: 'shard', tg: -6 }, { c: 0xffe6a8, orb: 'flake', tg: 0 });
 const FF2_SUMMON = [['hound', 'hound', 'mimic'], ['shiver', 'wraith', 'shiver'], ['knight', 'hound', 'hound', 'wraith']];
-const SIG2 = { bite: 'JAWS', laser: 'ABYSSAL BEAM', roar: 'ROAR OF THE DEEP', dive: 'DIVE BOMB', arc: 'THE DEEP SURFACES', breach: 'BREACH', undertow: 'UNDERTOW', pressure: 'PRESSURE RING', swipe: '', grasp: 'GRASP', lightsout: 'LIGHTS OUT', echo: 'ECHO', starfall: 'STARFALL', eclipse: 'ECLIPSE', dawn: 'DAWN DENIED', orbs: '', summon: '' };
+const SIG2 = { bite: 'JAWS', laser: 'ABYSSAL BEAM', roar: 'ROAR OF THE DEEP', dive: 'DIVE BOMB', arc: 'THE DEEP SURFACES', breach: 'BREACH', undertow: 'UNDERTOW', pressure: 'PRESSURE RING', swipe: '', grasp: 'GRASP', lightsout: 'LIGHTS OUT', echo: 'ECHO', blink: 'SHADOW STEP', hands: 'NIGHT HANDS', devour: 'DEVOUR THE LIGHT', drip: 'INK RAIN', tide: 'THE DARK TIDE — STAND IN THE LIGHT', constellation: 'CONSTELLATION', moonfall: 'MOONFALL', aurora: 'AURORA CURTAIN', starfall: 'STARFALL', eclipse: 'ECLIPSE', dawn: 'DAWN DENIED', orbs: '', summon: '' };
 const nightMat = () => new THREE.ShaderMaterial({
   uniforms: { uT: beamT, uF: { value: 0 } },
   vertexShader: 'varying vec3 vP,vN,vV;void main(){vP=position;vec4 mv=modelViewMatrix*vec4(position,1.);vN=normalize(normalMatrix*normal);vV=normalize(-mv.xyz);gl_Position=projectionMatrix*mv;}',
@@ -5080,11 +5087,19 @@ function ff2Move(e, m, hpK) {
     if (m === 'grasp') { e.st = 'grasp'; e.c = low ? 3 : 2; e.t = .3; }
     if (m === 'lightsout') { e.st = 'lightsout'; e.t = 1.3; e.flick = 0; audio.warn(); }
     if (m === 'echo') { e.st = 'echo'; e.t = 8; startEcho(e); }
+    if (m === 'blink') { e.st = 'blink'; e.bPh = 0; e.bT = 0; e.c = low ? 3 : 2; }
+    if (m === 'hands') { const n = low ? 4 : 3; for (let i = 0; i < n; i++) nightHands(i * .75); e.st = 'cast'; e.t = n * .75 + .8; }
+    if (m === 'devour') { devourLight(e); e.st = 'cast'; e.t = (low ? 2.1 : 1.6) + 1.9; }
+    if (m === 'drip') { inkRain(e); e.st = 'cast'; e.t = 2.6; e.swing = .6; }
+    if (m === 'tide') { darkTide(e); if (low) darkTide(e, 2.2); e.st = 'cast'; e.t = low ? 6.8 : 4.8; }
   } else {
     if (m === 'starfall') { e.st = 'starfall'; e.c = low ? 4 : 3; e.t = .9; audio.warn(); e.crownT = .9; }
     if (m === 'orbs') { e.st = 'orbs'; e.c = low ? 5 : 3; e.t = .5; }
     if (m === 'eclipse') { e.st = 'eclipse'; e.t = 8.5; eclipse(e); }
     if (m === 'dawn') { e.st = 'dawn'; e.t = 7.5; dawnDenied(e); }
+    if (m === 'constellation') { constellation(e); if (low) constellation(e, 1.3); e.st = 'cast'; e.t = low ? 4.2 : 3; e.crownT = 2; e.handT = 2; }
+    if (m === 'moonfall') { moonfall(e); e.st = 'cast'; e.t = 4.4; e.handT = 3.4; audio.bell(); }
+    if (m === 'aurora') { const n = low ? 4 : 3; for (let i = 0; i < n; i++) auroraCurtain(e, i * 1.5); e.st = 'cast'; e.t = n * 1.5 + 3; }
   }
 }
 function ff2Phase2(e) {
@@ -5317,7 +5332,7 @@ function lightlessTick(e, dt, hpK) {
   p.eyes.forEach(m => m.scale.setScalar(.12 + (e.st === 'swipew' ? .06 : 0)));
   e.stepT = (e.stepT || 0) - dt; if (e.v.length() > .6 && e.stepT <= 0) { e.stepT = .55; footstep(e.p.x, e.p.z, e.echoT > 0); }
   // a lit crystal stuns it when it walks into the light (phase 2)
-  if (e.p2 && !(e.stun > 0)) for (const L of ff2.lamps) if (L.lit && Math.hypot(L.x - e.p.x, L.z - e.p.z) < 6.5) { e.stun = 2; L.lit = false; L.burn = 0; attackName('BLINDED'); audio.shatter(10); fx.flash(v1.set(L.x, 3, L.z), LAMPC, 120, .4); fx.ring(v1, .5, 8, .5, LAMPC); break; }
+  lightBurn(e, dt);
   if (e.stun > 0) { e.stun -= dt; e.v.multiplyScalar(.85); e.swing = 0; p.lb.rotation.z = Math.sin(G.t * 30) * .03; e.o.position.set(e.p.x, 0, e.p.z); return; }
   p.lb.rotation.z = 0;
   if (e.echoT > 0) { e.echoT -= dt; if (e.echoT <= 0) enemies.forEach(o => { if (o.type === 'echo') echoPoof(o); }); }
@@ -5328,10 +5343,12 @@ function lightlessTick(e, dt, hpK) {
     if (e.t <= 0) {
       e.swing = 0; audio.slash(1, true); fx.spark(v1.set(e.p.x, 3, e.p.z), 30, CHILLC, 12, .1, 0, .5);
       const f = ((P.pos.x - e.p.x) * Math.sin(e.yaw) + (P.pos.z - e.p.z) * Math.cos(e.yaw)) / (dist || 1);
-      if (dist < 8 && f > -.1 && P.pos.y < 4) { if (hurt(20 * D(), e.p)) chill(.8); }
+      if (dist < 8 && f > -.1 && P.pos.y < 4) { if (hurt(24 * D(), e.p)) chill(.8); }
       e.c--; if (e.c > 0) { e.t = .5; } else { e.st = 'idle'; e.t = e.p2 ? 1.6 : 1.1; }
     }
-  } else if (e.st === 'grasp') round(e, 1.6, 1, () => graspLines(e));
+  } else if (e.st === 'blink') lightlessStep(e, dt);
+  else if (e.st === 'cast') { e.v.multiplyScalar(.85); faceYaw(e, P.pos.x, P.pos.z, 2, dt); if (e.t <= 0) { e.st = 'idle'; e.t = e.p2 ? .7 : 1; e.swing = 0; } }
+  else if (e.st === 'grasp') round(e, 1.6, 1, () => graspLines(e));
   else if (e.st === 'lightsout') {
     e.v.multiplyScalar(.9); const fl = Math.floor((1.3 - e.t) / .32);
     if (fl !== e.flick) { e.flick = fl; ff2.lamps.forEach(L => { if (L.lit) L.k = fl % 2 ? 1 : .1; }); audio.tick(fl % 2 === 0); }
@@ -5386,21 +5403,23 @@ function nightTick(e, dt, hpK) {
   if (e.st === 'idle') { const want = dist < 14 ? -1 : dist > 22 ? 1 : 0; steer(e, e.p.x + (P.pos.x - e.p.x) / (dist || 1) * want * 5 + Math.cos(e.phase * .3) * 4, e.p.z + (P.pos.z - e.p.z) / (dist || 1) * want * 5, 3, dt); e.p.x += e.v.x * dt; e.p.z += e.v.z * dt; const r = Math.hypot(e.p.x, e.p.z); if (r > 26) { e.p.x *= 26 / r; e.p.z *= 26 / r; } }
   else if (e.st === 'starfall') round(e, 1.25, 1.1, c => { e.crownT = .5; audio.icefall(); const px = P.pos.x + P.vel.x * .4, pz = P.pos.z + P.vel.z * .4; for (let i = 0; i < 8; i++) { const a = rnd(6.283), r = i === 0 ? 0 : rnd(3, 16); let x = px + Math.cos(a) * r, z = pz + Math.sin(a) * r; const q = Math.hypot(x, z); if (q > ARENA - 2) { x *= (ARENA - 2) / q; z *= (ARENA - 2) / q; } starDrop(x, z, i * .06); } });
   else if (e.st === 'orbs') round(e, .5, 1, c => { const o0 = v1.set(e.p.x, 17, e.p.z).clone(); audio.orb(); const base = leadAim(o0, 21, .5); for (let i = -3; i <= 3; i++) orb(o0, base.clone().applyAxisAngle(UPV, i * .16 + (c % 2) * .08).multiplyScalar(21), 12); });
-  else if ((e.st === 'eclipse' || e.st === 'dawn') && e.t <= 0) { e.st = 'idle'; e.t = 1.2; }
+  else if ((e.st === 'eclipse' || e.st === 'dawn' || e.st === 'cast') && e.t <= 0) { e.st = 'idle'; e.t = 1.1; }
 }
 function starDrop(x, z, delay) {
-  const ring = new THREE.Mesh(RING_G, flatMat(0)), fill = new THREE.Mesh(DISC_G, flatMat(0)), star = new THREE.Mesh(GEO.octa, new THREE.MeshBasicMaterial({ color: STARC.clone() }));
-  for (const m of [ring, fill]) { m.rotation.x = -Math.PI / 2; m.position.set(x, .06, z); m.material.color.copy(STARC).multiplyScalar(.6); scene.add(m); } ring.scale.setScalar(2.4); star.scale.set(.5, 1.1, .5); star.visible = false; scene.add(star);
+  const ring = new THREE.Mesh(RING_G, flatMat(0)), fill = new THREE.Mesh(DISC_G, flatMat(0)), star = starMesh(1.5, STARC), tm = addMat(STARC, 0), trail = new THREE.Mesh(DZ.pillar, tm);
+  for (const m of [ring, fill]) { m.rotation.x = -Math.PI / 2; m.position.set(x, .06, z); m.material.color.copy(STARC).multiplyScalar(.6); scene.add(m); } ring.scale.setScalar(2.4); star.visible = trail.visible = false; scene.add(star, trail);
+  const ox = rnd(-8, 8), oz = rnd(-8, 8), dir = new THREE.Vector3(-ox, -36, -oz).normalize(); trail.quaternion.setFromUnitVectors(UPV, v1.copy(dir).negate());
   let T = -delay, hit = false;
   hazards.push({
     up(dt) {
       T += dt; if (T < 0) return true;
       ring.material.opacity = T < 1 ? .3 + Math.abs(Math.sin(T * 12)) * .3 : Math.max(0, .5 - (T - 1) * 1.5); fill.scale.setScalar(2.4 * clamp(T, 0, 1)); fill.material.opacity = T < 1 ? .14 : 0;
-      if (T > .55 && T < 1) { const f = (T - .55) / .45; star.visible = true; star.position.set(x + (1 - f) * 6, lerp(34, 1, f * f), z); star.rotation.y += dt * 9; if (Math.random() < .7) fx.spark(star.position, 2, STARC, 1, .12, 0, .4); }
-      if (T >= 1 && !hit) { hit = true; star.visible = false; v1.set(x, .5, z); audio.hit(.7); fx.burst(v1, 12, STARC, 10, .16, UPV); fx.spark(v1, 26, STARC, 9, .1, 6, .7); fx.ring(v1, .4, 3.4, .35, STARC); floorShock(v1, .3); if (Math.hypot(P.pos.x - x, P.pos.z - z) < 2.4 && P.pos.y < 3) hurt(16 * D(), v1); }
+      if (T > .45 && T < 1) { const f = (T - .45) / .55; star.visible = trail.visible = true; star.position.set(x + ox * (1 - f), lerp(37, 1, f), z + oz * (1 - f)); star.rotation.y += dt * 12; star.rotation.z += dt * 7; trail.position.copy(star.position); trail.scale.set(.35, 14, .35); tm.opacity = .45; if (Math.random() < .8) fx.spark(star.position, 2, STARC, 2, .14, 0, .5); }
+      if (T >= 1 && !hit) { hit = true; star.visible = false; v1.set(x, .5, z); audio.hit(.7); fx.burst(v1, 14, STARC, 11, .18, UPV); fx.spark(v1, 26, STARC, 9, .1, 6, .7); fx.ring(v1, .4, 3.6, .35, STARC); fx.flash(v1, STARC, 50, .2); rayBurst(x, z, 4.5, STARC, .45); floorShock(v1, .3); if (Math.hypot(P.pos.x - x, P.pos.z - z) < 2.4 && P.pos.y < 3) hurt(16 * D(), v1); }
+      if (hit) { tm.opacity = Math.max(0, .45 - (T - 1) * 2); trail.scale.y = 14 * Math.max(.01, 1 - (T - 1) * 3); trail.position.y = .5; }
       return T < 1.6;
     },
-    end() { scene.remove(ring, fill, star); ring.material.dispose(); fill.material.dispose(); star.material.dispose(); },
+    end() { scene.remove(ring, fill, star, trail); ring.material.dispose(); fill.material.dispose(); star.userData.m.dispose(); tm.dispose(); },
   });
 }
 function eclipse(e) {
@@ -5438,6 +5457,263 @@ function dawnDenied(e) {
     end() { $('mw').classList.remove('drain'); ms.forEach(m => { scene.remove(m.g); m.d.material.dispose(); m.b.material.dispose(); m.b.geometry.dispose(); }); },
   });
 }
+/* --- Lightless (reworked): only the light can hurt it --- */
+const LL_R = 7;
+const inLight = (x, z, pad = 0) => ff2.lamps.some(L => L.lit && Math.hypot(L.x - x, L.z - z) < LL_R + pad);
+const DARKB = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .85, depthWrite: false, side: THREE.DoubleSide }); KEEP.add(DARKB);
+const RIMC = new THREE.Color(.9, 1.3, 2.2);
+const addMat = (c, op = 0) => new THREE.MeshBasicMaterial({ color: c.clone(), transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+function lightBurn(e, dt) {
+  // a lit crystal sears it while it stands in the light, and slowly burns out doing it
+  let n = 0; const ch = v3.set(e.p.x, 6.5, e.p.z);
+  for (const L of ff2.lamps) {
+    if (!L.lit || Math.hypot(L.x - e.p.x, L.z - e.p.z) > LL_R + e.r * .5 || e.parts.lb.position.y < -3) continue;
+    n++; L.drain = (L.drain || 0) + dt * (e.p2 ? 1.35 : 1);
+    if (Math.random() < dt * 18) fx.tracer(v1.set(L.x + rnd(-.3, .3), 2.4, L.z + rnd(-.3, .3)), v2.set(e.p.x + rnd(-.6, .6), rnd(3, 9), e.p.z + rnd(-.6, .6)), false, .06);
+    if (L.drain > 7) { L.lit = false; L.drain = 0; L.burn = 0; audio.crack(); fx.spark(v1.set(L.x, 2, L.z), 24, LAMPC, 6, .1, 2, .7); fx.ring(v1.set(L.x, .1, L.z), LL_R, .5, .4, LAMPC); }
+  }
+  if (!n) { e.searT = 0; return; }
+  e.searT = (e.searT || 0) + dt;
+  damage0(e, (e.p2 ? 175 : 140) * n * dt, { tick: true, strike: true, ignoreShield: true, ap: 1 });
+  if (Math.random() < dt * 30) fx.spark(v1.set(e.p.x + rnd(-1, 1), rnd(2, 10), e.p.z + rnd(-1, 1)), 2, LAMPC, 3, .09, -4, .5);
+  if (e.parts.eyes) e.parts.eyes.forEach(m => m.scale.setScalar(.2));
+}
+function llPool(x, z, r) {
+  const g = new THREE.Group(); g.position.set(x, 0, z); scene.add(g);
+  const d = new THREE.Mesh(DISC_G, DARKB); d.rotation.x = -Math.PI / 2; d.position.y = .05; d.scale.setScalar(r); g.add(d);
+  const rm = addMat(RIMC, .6), ring = new THREE.Mesh(RING_G, rm); ring.rotation.x = -Math.PI / 2; ring.position.y = .06; ring.scale.setScalar(r); g.add(ring);
+  g.userData.rm = rm; g.userData.ring = ring; g.userData.d = d; return g;
+}
+const llPoolOff = g => { scene.remove(g); g.userData.rm.dispose(); };
+// SHADOW STEP: melts into the floor, its shadow races to you, and it bursts up under your feet
+function lightlessStep(e, dt) {
+  e.bT += dt; const B = e.parts.lb;
+  if (e.bPh === 0) { B.position.y = -e.bT / .45 * 12; if (!e.pool) e.pool = llPool(e.p.x, e.p.z, 2.6); if (e.bT > .45) { e.bPh = 1; e.bT = 0; audio.wind(); } }
+  else if (e.bPh === 1) {
+    const dx = P.pos.x - e.p.x, dz = P.pos.z - e.p.z, d = Math.hypot(dx, dz), sp = 20 * dt;
+    if (d > .1) { e.p.x += dx / d * Math.min(sp, d); e.p.z += dz / d * Math.min(sp, d); }
+    e.pool.position.set(e.p.x, 0, e.p.z); if (Math.random() < .5) fx.spark(v1.set(e.p.x, .2, e.p.z), 2, RIMC, 2, .08, 1, .5);
+    if (e.bT > 1.1 || d < .6) { e.bPh = 2; e.bT = 0; audio.warn(); e.pool.userData.d.scale.setScalar(3.6); e.pool.userData.ring.scale.setScalar(3.6); }
+  } else if (e.bPh === 2) { const k = e.bT / .6; e.pool.userData.rm.opacity = .4 + Math.abs(Math.sin(e.bT * 30)) * .5; e.pool.userData.ring.scale.setScalar(3.6 * (1.8 - k * .8)); if (e.bT > .6) { e.bPh = 3; e.bT = 0; audio.slam(); addTrauma(.5); fx.burst(v1.set(e.p.x, .5, e.p.z), 30, RIMC, 14, .3, UPV); fx.ring(v1, .5, 6, .4, RIMC); floorShock(v1, .5); if (Math.hypot(P.pos.x - e.p.x, P.pos.z - e.p.z) < 3.6 && P.pos.y < 3) { if (hurt(26 * D(), v1)) { P.vel.y = 11; chill(1); } } spikeBurst(e.p.x, e.p.z, 3.4, 10); } }
+  else { B.position.y = Math.min(0, -12 + e.bT / .18 * 12); e.pool.userData.d.material.opacity = .85; if (e.bT > .5) { B.position.y = 0; llPoolOff(e.pool); e.pool = null; e.c--; if (e.c > 0) { e.bPh = 0; e.bT = 0; } else { e.st = 'idle'; e.t = .9; } } }
+}
+function spikeBurst(x, z, r, n) {
+  const im = new THREE.InstancedMesh(GEO.spike, darkMat, n); scene.add(im); const pts = [];
+  for (let i = 0; i < n; i++) { const a = i / n * 6.283 + rnd(-.2, .2), rr = rnd(.3, 1) * r; pts.push([x + Math.cos(a) * rr, z + Math.sin(a) * rr, rnd(2, 4.5), new THREE.Euler(Math.sin(a) * .5, 0, -Math.cos(a) * .5)]); }
+  let T = 0;
+  hazards.push({ up(dt) { T += dt; const k = T < .1 ? T / .1 : Math.max(.01, 1 - (T - .4) / .5); pts.forEach(([px, pz, h, eu], i) => { QE.setFromEuler(eu); MM.compose(v1.set(px, 0, pz), QE, v2.set(.4, h * k, .4)); im.setMatrixAt(i, MM); }); im.instanceMatrix.needsUpdate = true; return T < .9; }, end() { scene.remove(im); im.dispose(); } });
+}
+// NIGHT HANDS: two giant hands rise out of the ice on either side of you and clap shut
+function handMesh() {
+  const g = new THREE.Group(), vein = addMat(RIMC, .9);
+  const palm = new THREE.Mesh(GEO.box, darkMat); palm.scale.set(2, 2.8, .55); palm.position.y = 1.4; g.add(palm);
+  for (let i = 0; i < 4; i++) { const f = new THREE.Mesh(GEO.spike, darkMat); f.scale.set(.3, 2.2, .3); f.position.set(-.75 + i * .5, 3.8 + (i === 1 || i === 2 ? .2 : 0), 0); f.rotation.z = (i - 1.5) * -.08; g.add(f); const v = new THREE.Mesh(GEO.box, vein); v.scale.set(.06, 1.6, .6); v.position.set(-.75 + i * .5, 2.4, 0); g.add(v); }
+  const th = new THREE.Mesh(GEO.spike, darkMat); th.scale.set(.32, 1.6, .32); th.position.set(1.2, 1.8, 0); th.rotation.z = -.9; g.add(th);
+  g.userData.vein = vein; return g;
+}
+function nightHands(delay) {
+  const a = rnd(3.14);
+  let T = -delay, x = 0, z = 0, ux = Math.cos(a), uz = Math.sin(a), hit = false, H = [], pools = [], line = null;
+  const S = 5.5;
+  hazards.push({
+    up(dt) {
+      T += dt; if (T < 0) return true;
+      if (!pools.length) {
+        x = P.pos.x; z = P.pos.z; const q = Math.hypot(x, z); if (q > lim() - 6) { x *= (lim() - 6) / q; z *= (lim() - 6) / q; }
+        for (const sd of [-1, 1]) { pools.push(llPool(x + ux * S * sd, z + uz * S * sd, 1.9)); const h = handMesh(); h.position.set(x + ux * S * sd, -5, z + uz * S * sd); h.rotation.y = -a + (sd > 0 ? Math.PI : 0) + Math.PI / 2; h.scale.setScalar(1.9); scene.add(h); H.push(h); }
+        line = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), addMat(RIMC, .3)); line.rotation.set(-Math.PI / 2, 0, -a); line.position.set(x, .06, z); line.scale.set(S * 2, 2.6, 1); scene.add(line); audio.warn();
+      }
+      line.material.opacity = T < .85 ? .1 + Math.abs(Math.sin(T * 14)) * .18 : Math.max(0, .5 - (T - .85) * 2);
+      H.forEach((h, i) => { const sd = i ? 1 : -1; let off = S, y = -5;
+        if (T < .85) y = -5 + Math.min(1, T / .7) * 2.5; else if (T < 1.05) { y = lerp(-2.5, 0, (T - .85) / .2); } else if (T < 1.2) { y = 0; off = lerp(S, .9, (T - 1.05) / .15); } else { y = -(T - 1.6) * 10 * (T > 1.6 ? 1 : 0); off = .9; }
+        h.position.set(x + ux * off * sd, y, z + uz * off * sd); h.userData.vein.opacity = .6 + Math.sin(T * 20) * .3; });
+      if (T >= 1.2 && !hit) { hit = true; audio.slam(); addTrauma(.45); fx.burst(v1.set(x, 2.5, z), 26, RIMC, 12, .25); fx.spark(v1, 30, CHILLC, 10, .1, 4, .6); fx.flash(v1, RIMC, 80, .2);
+        const px = P.pos.x - x, pz = P.pos.z - z, al = Math.abs(px * ux + pz * uz), pe = Math.abs(-px * uz + pz * ux); if (al < S && pe < 1.8 && P.pos.y < 4.5) { if (hurt(24 * D(), v1)) chill(1.2); } }
+      return T < 2.2;
+    },
+    end() { H.forEach(h => { scene.remove(h); h.userData.vein.dispose(); }); pools.forEach(llPoolOff); if (line) { scene.remove(line); line.geometry.dispose(); line.material.dispose(); } },
+  });
+}
+// DEVOUR THE LIGHT: it drinks the nearest lit crystals, then sweeps a beam of pure dark across the cave
+function devourLight(e) {
+  const near = ff2.lamps.filter(L => L.lit).sort((a, b) => Math.hypot(a.x - e.p.x, a.z - e.p.z) - Math.hypot(b.x - e.p.x, b.z - e.p.z)).slice(0, e.p2 ? 2 : 1);
+  const g = new THREE.Group(); g.position.set(e.p.x, 6, e.p.z); scene.add(g);
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 1, 12, 1, true).rotateX(Math.PI / 2).translate(0, 0, .5), new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide, fog: false })), rimM = addMat(RIMC, 0), rim = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 1, 16, 1, true).rotateX(Math.PI / 2).translate(0, 0, .5), rimM); rimM.side = THREE.BackSide; rimM.blending = THREE.NormalBlending; rim.renderOrder = -1;
+  core.scale.set(1, 1, .01); rim.scale.set(1, 1, .01); g.add(core, rim);
+  const tg = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).translate(.5, 0, 0), addMat(RIMC, 0)); tg.rotation.x = -Math.PI / 2; tg.position.set(e.p.x, .06, e.p.z); scene.add(tg);
+  let T = 0, a0 = Math.atan2(P.pos.x - e.p.x, P.pos.z - e.p.z), sd = Math.random() < .5 ? 1 : -1, cd = 0; const sweep = e.p2 ? 2.1 : 1.6, span = e.p2 ? 2.3 : 1.8, L = 46;
+  a0 -= sd * span / 2; e.yaw = a0; e.swing = 1;
+  hazards.push({
+    up(dt) {
+      T += dt; cd -= dt;
+      if (T < 1.4) { // drink the light
+        near.forEach(Lp => { if (Math.random() < .7) fx.streak(v1.set(Lp.x + rnd(-.4, .4), 2.4, Lp.z + rnd(-.4, .4)), 1, v2.set(e.p.x - Lp.x, 4, e.p.z - Lp.z).normalize(), .05, LAMPC, Math.hypot(e.p.x - Lp.x, e.p.z - Lp.z) * 1.6, .6, .06); Lp.drain = Math.max(Lp.drain || 0, T / 1.4 * 7); });
+        tg.rotation.z = -(Math.PI / 2 - a0); tg.scale.set(L, 1.6, 1); tg.material.opacity = .1 + Math.abs(Math.sin(T * 12)) * .15; e.yaw = a0; e.swing = Math.min(1, T);
+        if (T + dt >= 1.4) { near.forEach(Lp => { Lp.lit = false; Lp.drain = 0; Lp.burn = 0; fx.spark(v1.set(Lp.x, 2, Lp.z), 20, LAMPD, 4, .1, 0, .5); }); audio.laser(true); addTrauma(.3); }
+        return !e.dead;
+      }
+      tg.material.opacity = 0;
+      const k = clamp((T - 1.4) / sweep, 0, 1), a = a0 + sd * span * k, f = Math.min(1, (T - 1.4) / .12) * (T > 1.4 + sweep ? Math.max(0, 1 - (T - 1.4 - sweep) / .3) : 1);
+      e.yaw = a; g.rotation.y = a; core.scale.set(f, f, L); rim.scale.set(1 + Math.sin(T * 60) * .08, 1 + Math.sin(T * 60) * .08, L); rimM.opacity = .7 * f; if (Math.random() < .9) { const rr = rnd(2, 40); fx.spark(v1.set(e.p.x + Math.sin(a) * rr, 6 + rnd(-1, 1), e.p.z + Math.cos(a) * rr), 1, RIMC, 1.5, .14, 0, .5); }
+      if (Math.random() < .8) { const rr = rnd(3, 30); fx.spark(v1.set(e.p.x + Math.sin(a) * rr, .3, e.p.z + Math.cos(a) * rr), 2, RIMC, 5, .1, 8, .4); }
+      if (f > .5 && cd <= 0 && P.pos.y < 8 && G.mode === 'play') { const px = P.pos.x - e.p.x, pz = P.pos.z - e.p.z, al = px * Math.sin(a) + pz * Math.cos(a), pe = Math.abs(px * Math.cos(a) - pz * Math.sin(a)); if (al > 0 && pe < 1.6) { cd = .25; if (hurt(11 * D(), g.position)) chill(.5); } }
+      if (T > 1.4 + sweep + .3) { audio.laser(false); return false; }
+      return !e.dead;
+    },
+    end() { audio.laser(false); e.swing = 0; scene.remove(g, tg); core.geometry.dispose(); core.material.dispose(); rim.geometry.dispose(); rimM.dispose(); tg.geometry.dispose(); tg.material.dispose(); },
+  });
+}
+// INK RAIN: drops of dark fall from the cave roof and leave burning puddles — but light boils them away
+function inkRain(e) {
+  const n = e.p2 ? 30 : 22;
+  for (let i = 0; i < n; i++) {
+    const d = i * (e.p2 ? .08 : .1); let x, z;
+    if (i % 3 === 0) { x = P.pos.x + rnd(-2, 2); z = P.pos.z + rnd(-2, 2); } else { const a = rnd(6.283), r = Math.sqrt(Math.random()) * (lim() - 2); x = Math.cos(a) * r; z = Math.sin(a) * r; }
+    inkDrop(x, z, d);
+  }
+}
+const INKG = new THREE.IcosahedronGeometry(1, 1).scale(.45, 1, .45);
+function inkDrop(x, z, delay) {
+  let T = -delay, hit = false, safe = false; const top = (G.ceil ? G.ceil(x, z) : 18) - .5;
+  let ring = null, drop = null, pud = null, rm = null, cd = 0;
+  hazards.push({
+    up(dt) {
+      T += dt; if (T < 0) return true;
+      if (!ring) { safe = inLight(x, z, -1); ring = new THREE.Mesh(RING_G, rm = addMat(safe ? LAMPC : RIMC, .4)); ring.rotation.x = -Math.PI / 2; ring.position.set(x, .06, z); ring.scale.setScalar(1.6); scene.add(ring); drop = new THREE.Mesh(INKG, darkMat); drop.position.set(x, top, z); scene.add(drop); }
+      if (T < .8) { drop.position.y = lerp(top, .4, (T / .8) ** 2); ring.scale.setScalar(1.6 * (1.5 - T / .8 * .5)); rm.opacity = .2 + T * .4; if (safe && drop.position.y < 5) { drop.scale.setScalar(Math.max(.01, (drop.position.y) / 5)); if (Math.random() < .5) fx.spark(drop.position, 2, LAMPC, 3, .08, -2, .4); } return true; }
+      if (!hit) { hit = true; scene.remove(drop); if (safe) { fx.spark(v1.set(x, .4, z), 10, LAMPC, 4, .08, -3, .5); return false; } audio.hit(.4); fx.spark(v1.set(x, .3, z), 16, RIMC, 6, .09, 8, .5); pud = llPool(x, z, 1.8); if (Math.hypot(P.pos.x - x, P.pos.z - z) < 1.8 && P.pos.y < 2.5) { if (hurt(14 * D(), v1)) chill(.5); } }
+      cd -= dt; const life = 4;
+      if (pud) { const k = T - .8; pud.userData.rm.opacity = .45 * Math.max(0, 1 - k / life); pud.userData.d.scale.setScalar(1.8 * Math.max(.05, 1 - Math.max(0, k - life + .6) / .6));
+        if (Math.hypot(P.pos.x - x, P.pos.z - z) < 1.8 && P.pos.y < .6) { P.slowMove = Math.max(P.slowMove, .2); if (cd <= 0) { cd = .5; hurt(5 * D()); } } if (k > life) return false; }
+      return true;
+    },
+    end() { if (ring) { scene.remove(ring); rm.dispose(); } if (drop) scene.remove(drop); if (pud) llPoolOff(pud); },
+  });
+}
+// THE DARK TIDE: a wall of night rolls across the whole cave; only the light keeps you safe
+let TIDE_T = null;
+function tideTex() {
+  if (TIDE_T) return TIDE_T; const c = document.createElement('canvas'); c.width = 512; c.height = 128; const x = c.getContext('2d');
+  for (let i = 0; i < 260; i++) { const px = Math.random() * 512, w = 1 + Math.random() * 4, h = 30 + Math.random() * 98, gr = x.createLinearGradient(0, 128, 0, 128 - h); gr.addColorStop(0, `rgba(255,255,255,${.25 + Math.random() * .5})`); gr.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = gr; x.fillRect(px, 128 - h, w, h); }
+  const b = x.createLinearGradient(0, 128, 0, 96); b.addColorStop(0, 'rgba(255,255,255,.9)'); b.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = b; x.fillRect(0, 96, 512, 32);
+  TIDE_T = new THREE.CanvasTexture(c); TIDE_T.wrapS = THREE.RepeatWrapping; TIDE_T.repeat.x = 3; return TIDE_T;
+}
+function darkTide(e, delay = 0) {
+  const a = rnd(6.283), dx = Math.cos(a), dz = Math.sin(a), R = lim() + 4, g = new THREE.Group(); scene.add(g); g.visible = false; g.rotation.y = Math.atan2(dx, dz);
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(90, 14).translate(0, 7, 0), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .9, depthWrite: false, side: THREE.DoubleSide })); g.add(wall);
+  const tail = new THREE.Mesh(new THREE.PlaneGeometry(90, 26).rotateX(-Math.PI / 2).translate(0, .08, -13), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .6, depthWrite: false })); g.add(tail);
+  const em = addMat(RIMC, .5), edge = new THREE.Mesh(new THREE.PlaneGeometry(90, 1.2).translate(0, 13.6, .05), em); g.add(edge);
+  const wisp = new THREE.MeshBasicMaterial({ map: tideTex(), color: RIMC.clone(), transparent: true, opacity: .8, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }), front = new THREE.Mesh(new THREE.PlaneGeometry(90, 14).translate(0, 7, .3), wisp); g.add(front);
+  const fm = addMat(RIMC, .25), foot = new THREE.Mesh(new THREE.PlaneGeometry(90, 2).rotateX(-Math.PI / 2).translate(0, .1, .8), fm); g.add(foot);
+  let T = -delay, hit = false; const dur = 3.6;
+  hazards.push({
+    up(dt) {
+      T += dt; if (T < 0) return true; g.visible = true;
+      const s = T < 1.2 ? -R : lerp(-R, R, (T - 1.2) / dur); g.position.set(dx * s, 0, dz * s); wisp.map.offset.x = T * .05; wisp.opacity = Math.min(1, T) * .9; G.darkK = Math.min(.25, T * .2);
+      wall.material.opacity = T < 1.2 ? T / 1.2 * .9 : .9; em.opacity = .35 + Math.sin(T * 9) * .15;
+      ff2.lamps.forEach(L => { if (L.lit) L.pool.material.opacity = .65 + Math.sin(T * 8) * .1; });
+      if (T > 1.2 && Math.random() < .9) fx.spark(v1.set(dx * s + -dz * rnd(-30, 30), rnd(.5, 13), dz * s + dx * rnd(-30, 30)), 2, RIMC, 2, .1, 0, .6);
+      const ps = P.pos.x * dx + P.pos.z * dz;
+      if (T > 1.2 && !hit && Math.abs(ps - s) < 1.2 && G.mode === 'play' && P.pos.y < 13) { hit = true; if (!inLight(P.pos.x, P.pos.z)) { if (hurt(28 * D(), v1.set(P.pos.x - dx, 1, P.pos.z - dz))) { chill(1.5); P.vel.addScaledVector(v2.set(dx, 0, dz), 10); } } else { fx.ring(v1.set(P.pos.x, .2, P.pos.z), .5, 3, .4, LAMPC); audio.chime(); } }
+      return T < 1.2 + dur && !e.dead;
+    },
+    end() { G.darkK = 0; scene.remove(g); [wall, tail, edge, foot, front].forEach(m => m.geometry.dispose()); wall.material.dispose(); tail.material.dispose(); em.dispose(); fm.dispose(); wisp.dispose(); },
+  });
+}
+
+/* --- The Long Night: new attacks --- */
+const SPARKG = (() => { const g = new THREE.OctahedronGeometry(1, 0); return g; })();
+function starMesh(s, col) { const g = new THREE.Group(), m = new THREE.MeshBasicMaterial({ color: col.clone(), fog: false }); const a = new THREE.Mesh(SPARKG, m); a.scale.set(.22 * s, 1.4 * s, .22 * s); const b = a.clone(); b.rotation.z = Math.PI / 2; const c = a.clone(); c.rotation.x = Math.PI / 2; const h = new THREE.Mesh(GEO.ico, m); h.scale.setScalar(.35 * s); g.add(a, b, c, h); g.userData.m = m; return g; }
+function rayBurst(x, z, r, col, life = .55) {
+  const n = 10, g = new THREE.Group(); g.position.set(x, .1, z); scene.add(g); const m = addMat(col, .9);
+  for (let i = 0; i < n; i++) { const b = new THREE.Mesh(DZ.beam, m); b.rotation.y = i / n * 6.283 + rnd(-.1, .1); b.scale.set(.01, .08, .45); g.add(b); }
+  let T = 0;
+  hazards.push({ up(dt) { T += dt; const k = T / life; g.children.forEach((b, i) => { b.scale.x = r * Math.min(1, k * 3) * (.7 + (i % 3) * .15); }); m.opacity = .9 * (1 - k); return T < life; }, end() { scene.remove(g); m.dispose(); } });
+}
+// CONSTELLATION: stars appear around the summit, link up one by one, and the lines ignite
+function constellation(e, delay = 0) {
+  const n = e.p2 ? 7 : 6, pts = []; let tries = 0;
+  while (pts.length < n && tries++ < 200) { const a = rnd(6.283), r = rnd(4, lim() - 3), x = Math.cos(a) * r, z = Math.sin(a) * r; if (pts.every(p => Math.hypot(p.x - x, p.z - z) > 8)) pts.push(new THREE.Vector3(x, 1.4, z)); }
+  pts.sort((p, q) => Math.atan2(p.z, p.x) - Math.atan2(q.z, q.x));
+  // order so lines cross the player's side of the arena
+  const segs = pts.map((p, i) => [p, pts[(i + 2) % pts.length]]);
+  const stars = [], lines = [], slab = [];
+  let T = -delay, fired = false;
+  hazards.push({
+    up(dt) {
+      T += dt; if (T < 0) return true;
+      if (!stars.length) { audio.bell(); pts.forEach(p => { const s = starMesh(.9, STARC); s.position.copy(p); s.scale.setScalar(.01); scene.add(s); stars.push(s); });
+        segs.forEach(([a, b]) => { const L = a.distanceTo(b), m = addMat(STARC, .7), l = new THREE.Mesh(DZ.beam, m); l.position.copy(a); l.rotation.y = -Math.atan2(b.z - a.z, b.x - a.x); l.scale.set(.01, .05, .05); scene.add(l); lines.push({ l, m, L });
+          const sm = addMat(STARC, 0), sl = new THREE.Mesh(DZ.slab, sm); sl.position.set((a.x + b.x) / 2, 0, (a.z + b.z) / 2); sl.rotation.y = -Math.atan2(b.z - a.z, b.x - a.x); sl.scale.set(L, .01, 1.3); scene.add(sl); slab.push({ sl, sm }); }); }
+      stars.forEach((s, i) => { s.scale.setScalar(Math.min(1, Math.max(0, T - i * .12) * 3)); s.rotation.y += dt * 3; s.position.y = 1.4 + Math.sin(T * 3 + i) * .2; });
+      lines.forEach((o, i) => { const k = clamp((T - .5 - i * .2) / .35, 0, 1); o.l.scale.x = Math.max(.01, o.L * k); o.m.opacity = T < 2.1 ? .25 + Math.abs(Math.sin(T * 10 + i)) * .3 : 0; });
+      if (T >= 2.1 && !fired) { fired = true; audio.zap(); addTrauma(.35); slab.forEach(o => fx.spark(o.sl.position, 10, STARC, 8, .1, 4, .5));
+        if (G.mode === 'play' && P.pos.y < 3.5) for (const [a, b] of segs) { const bx = b.x - a.x, bz = b.z - a.z, t = clamp(((P.pos.x - a.x) * bx + (P.pos.z - a.z) * bz) / (bx * bx + bz * bz), 0, 1), qx = P.pos.x - a.x - bx * t, qz = P.pos.z - a.z - bz * t; if (qx * qx + qz * qz < 1.1) { hurt(24 * D(), a); break; } } }
+      if (T >= 2.1) { const k = (T - 2.1) / .5; slab.forEach(o => { o.sl.scale.y = Math.min(1, k * 6) * 3.5; o.sm.opacity = .6 * Math.max(0, 1 - k); }); stars.forEach(s => s.scale.setScalar(Math.max(.01, 1 - k))); }
+      return T < 2.6 && !e.dead;
+    },
+    end() { stars.forEach(s => { scene.remove(s); s.userData.m.dispose(); }); lines.forEach(o => { scene.remove(o.l); o.m.dispose(); }); slab.forEach(o => { scene.remove(o.sl); o.sm.dispose(); }); },
+  });
+}
+// MOONFALL: it pulls the moon down out of the sky onto you
+const MOONG = (() => { const g = new THREE.IcosahedronGeometry(1, 3), p = g.attributes.position; for (let i = 0; i < p.count; i++) { v1.fromBufferAttribute(p, i); const n = 1 - .06 * Math.max(0, Math.sin(v1.x * 7) * Math.sin(v1.y * 6) * Math.sin(v1.z * 8)) - .04 * Math.random(); p.setXYZ(i, v1.x * n, v1.y * n, v1.z * n); } g.computeVertexNormals(); return g; })();
+const moonMat = new THREE.MeshStandardMaterial({ color: 0xc9d2e2, roughness: .95, metalness: 0, flatShading: true, emissive: 0x30384a }); KEEP.add(moonMat);
+function moonfall(e) {
+  const m = new THREE.Mesh(MOONG, moonMat), R = 7.5, gl = new THREE.Mesh(DZ.sphere, addMat(STARC.clone().multiplyScalar(.35), .1)); m.scale.setScalar(R); gl.scale.setScalar(R * 1.18); m.add(gl); gl.scale.setScalar(1.18); scene.add(m);
+  const sh = new THREE.Mesh(DISC_G, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthWrite: false })), rm = addMat(STARC, .5), ring = new THREE.Mesh(RING_G, rm);
+  for (const q of [sh, ring]) { q.rotation.x = -Math.PI / 2; q.position.y = .06; scene.add(q); }
+  const tgt = new THREE.Vector3(P.pos.x, 0, P.pos.z); let T = 0, hit = false; const fall = 3.4, AOE = 10;
+  hazards.push({
+    up(dt) {
+      T += dt;
+      if (T < 1.4) { tgt.x = lerp(tgt.x, P.pos.x, clamp(dt * 2, 0, 1)); tgt.z = lerp(tgt.z, P.pos.z, clamp(dt * 2, 0, 1)); const q = Math.hypot(tgt.x, tgt.z); if (q > lim() - 4) { tgt.x *= (lim() - 4) / q; tgt.z *= (lim() - 4) / q; } }
+      const k = clamp(T / fall, 0, 1);
+      if (T < fall) { m.position.set(tgt.x + (1 - k) * 18, lerp(90, R * .6, k * k), tgt.z - (1 - k) * 10); m.rotation.y += dt * .5; m.rotation.x += dt * .3; sh.position.set(tgt.x, .06, tgt.z); ring.position.set(tgt.x, .07, tgt.z); sh.scale.setScalar(AOE * (.3 + .7 * k)); sh.material.opacity = .25 + .45 * k; ring.scale.setScalar(AOE); rm.opacity = .25 + Math.abs(Math.sin(T * (6 + 14 * k))) * .5; if (Math.random() < .5) fx.spark(v1.copy(m.position).add(v2.set(rnd(-R, R), rnd(-R, R), rnd(-R, R)).multiplyScalar(.9)), 1, STARC, 2, .2, 0, .6); return !e.dead; }
+      if (!hit) { hit = true; v1.set(tgt.x, .5, tgt.z); audio.slam(); audio.shatter(20); addTrauma(1); fx.flash(v1, STARC, 300, .4); fx.burst(v1, 60, STARC, 22, .5, UPV); fx.spark(v1, 60, SNOWC, 20, .14, 6, 1); fx.ring(v1, 1, AOE * 1.8, .6, STARC); floorShock(v1, 1); rayBurst(tgt.x, tgt.z, AOE * 1.6, STARC, .7);
+        if (Math.hypot(P.pos.x - tgt.x, P.pos.z - tgt.z) < AOE && P.pos.y < 6) hurt(34 * D(), v1);
+        // the moon breaks: shards roll outward
+        for (let i = 0; i < 10; i++) { const a = i / 10 * 6.283; moonShard(tgt.x + Math.cos(a) * 3, tgt.z + Math.sin(a) * 3, Math.cos(a), Math.sin(a)); } }
+      m.scale.setScalar(R * Math.max(.01, 1 - (T - fall) * 4)); sh.material.opacity = Math.max(0, .7 - (T - fall) * 2); rm.opacity = sh.material.opacity;
+      return T < fall + .4;
+    },
+    end() { scene.remove(m, sh, ring); gl.material.dispose(); sh.material.dispose(); rm.dispose(); },
+  });
+}
+function moonShard(x, z, dx, dz) {
+  const m = new THREE.Mesh(GEO.dodeca, moonMat); m.scale.setScalar(rnd(.9, 1.4)); m.position.set(x, 1, z); scene.add(m); let T = 0, hit = false; const sp = rnd(13, 17);
+  hazards.push({ up(dt) { T += dt; m.position.x += dx * sp * dt; m.position.z += dz * sp * dt; m.rotation.x += dt * 8; m.rotation.z += dt * 6; if (Math.random() < .5) fx.spark(m.position, 1, STARC, 1, .12, 0, .4);
+    if (!hit && Math.hypot(P.pos.x - m.position.x, P.pos.z - m.position.z) < 1.6 && P.pos.y < 2.5) { hit = true; hurt(14 * D(), m.position); }
+    return T < 2.2 && Math.hypot(m.position.x, m.position.z) < lim() + 2; }, end() { scene.remove(m); } });
+}
+// AURORA CURTAIN: walls of aurora sweep across the summit; slip through the gap in each one
+const auroraMat = gap => new THREE.ShaderMaterial({
+  uniforms: { uT: beamT, uG: { value: gap }, uA: { value: 0 } }, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  vertexShader: 'uniform float uT;varying vec2 vU;void main(){vU=uv;vec3 p=position;p.z+=sin(p.x*.18+uT*2.)*1.2+sin(p.x*.07-uT*1.3)*1.6;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}',
+  fragmentShader: `uniform float uT,uG,uA;varying vec2 vU;void main(){float x=vU.x*90.-45.;float g=smoothstep(2.6,3.6,abs(x-uG));
+    float band=.55+.45*sin(x*.9+uT*3.)*sin(x*.31-uT*1.7);float v=pow(1.-vU.y,.6)*smoothstep(0.,.08,vU.y);
+    vec3 c=mix(vec3(.3,2.4,1.2),vec3(1.7,.6,2.2),vU.y*.9+.1*sin(x*.2+uT));float a=clamp(v*(.35+band*.65)*g*uA,0.,.92);gl_FragColor=vec4(c,a);}`,
+});
+function auroraCurtain(e, delay) {
+  const a = rnd(6.283), dx = Math.cos(a), dz = Math.sin(a), R = lim() + 3;
+  const px = -dz, pz = dx; // along the curtain
+  const gap = clamp(P.pos.x * px + P.pos.z * pz + rnd(-12, 12), -lim() + 5, lim() - 5);
+  const mat = auroraMat(gap), c = new THREE.Mesh(new THREE.PlaneGeometry(90, 16, 90, 1).translate(0, 8, 0), mat); c.rotation.y = Math.atan2(dx, dz); c.visible = false; scene.add(c);
+  const gm = addMat(AURG, 0), gp = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 16, 20, 1, true).translate(0, 8, 0), gm); gp.visible = false; scene.add(gp);
+  let T = -delay, hit = false; const dur = 3.4;
+  hazards.push({
+    up(dt) {
+      T += dt; if (T < 0) return true; c.visible = gp.visible = true;
+      const s = T < 1 ? -R : lerp(-R, R, (T - 1) / dur); c.position.set(dx * s, 0, dz * s); gp.position.set(dx * s + px * gap, 0, dz * s + pz * gap);
+      mat.uniforms.uA.value = Math.min(1, T) * (T > 1 + dur - .3 ? Math.max(0, (1 + dur - T) / .3) : 1); gm.opacity = .035 * mat.uniforms.uA.value;
+      if (Math.random() < .6) fx.spark(v1.set(dx * s + px * rnd(-30, 30), rnd(1, 14), dz * s + pz * rnd(-30, 30)), 1, Math.random() < .5 ? AURG : AURP, 2, .1, 0, .7);
+      const ps = P.pos.x * dx + P.pos.z * dz, pa = P.pos.x * px + P.pos.z * pz;
+      if (T > 1 && !hit && Math.abs(ps - s) < 1.4 && Math.abs(pa - gap) > 3 && G.mode === 'play' && P.pos.y < 15) { hit = true; if (hurt(22 * D(), v1.set(P.pos.x - dx, 1, P.pos.z - dz))) { fx.spark(v1, 20, AURG, 6, .1, 0, .6); } }
+      return T < 1 + dur && !e.dead;
+    },
+    end() { scene.remove(c, gp); c.geometry.dispose(); mat.dispose(); gp.geometry.dispose(); gm.dispose(); },
+  });
+}
+
 function darkPylon(q) { q.lit = false; q.core.color.copy(AURG).multiplyScalar(.08); q.ring.visible = false; q.pool.material.opacity = 0; fx.spark(v1.set(q.x, 3, q.z), 20, AURG, 3, .1, 0, .6); }
 function lightPylon(q) {
   const B = G.boss; if (q.lit || !B || B.ev2 !== 2 || !B.crownUp) return;
