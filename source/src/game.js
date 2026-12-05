@@ -1426,7 +1426,7 @@ function fireRail(k) {
   const from = v1.set(-.25, -.15, -.95).applyQuaternion(camera.quaternion).add(eye).clone(), skip = new Set(); let t = 90;
   for (let i = 0; i < 14; i++) { const h = rayHit(eye, dir, 90, skip); t = h.t; if (!h.e) break; skip.add(h.e); }
   const end = eye.clone().addScaledVector(dir, t);
-  if (skinOn('lan')) fireball(from, end, t < 89, .06 + k * .07); else { fx.tracer(from, end, true); if (k > .5) later(.03, () => fx.tracer(from, end, true)); } ff2Hit(eye, dir, t); lastAtk.k = 'shot'; lastAtk.t = G.t;
+  if (skinOn('lan')) fireball(from, end, t < 89, .06 + k * .07); else { fx.tracer(from, end, holding, .05 + k * .05); if (k > .5) later(.03, () => fx.tracer(from, end, holding, .03)); } ff2Hit(eye, dir, t); lastAtk.k = 'shot'; lastAtk.t = G.t;
   for (let d = 1.5; d < t; d += 1.6) fx.spark(v2.copy(eye).addScaledVector(dir, d), 2, RAILC, 1.5 + k * 2, .06, 0, .3 + k * .3);
   fx.star(end, 2 + k * 2, RAILC, .1); if (t < 89) fx.ring(end, .1, 1 + k * 2, .25, RAILC);
   for (const e of skip) {
@@ -3634,7 +3634,7 @@ function mqClient(url, onMsg) {
   const pkt = (type, body) => { const len = []; let n = body.length; do { let d = n % 128; n = Math.floor(n / 128); if (n > 0) d |= 128; len.push(d); } while (n > 0); return new Uint8Array([type, ...len, ...body]); };
   const c = { url, ok: false, on(k, f) { h[k] = f; },
     sub(topic) { if (ws && ws.readyState === 1) { pid = (pid % 65000) + 1; ws.send(pkt(0x82, [pid >> 8, pid & 255, ...str(topic), 0])); } },
-    pub(topic, msg) { if (ws && ws.readyState === 1) { const t = str(topic), m = te.encode(msg); const body = new Uint8Array(t.length + m.length); body.set(t); body.set(m, t.length); ws.send(pkt(0x30, body)); } },
+    pub(topic, msg) { if (TEST && window.__mqDrop && Math.random() < window.__mqDrop) return; if (ws && ws.readyState === 1) { const t = str(topic), m = te.encode(msg); const body = new Uint8Array(t.length + m.length); body.set(t); body.set(m, t.length); ws.send(pkt(0x30, body)); } },
     close() { clearInterval(ping); try { if (ws.readyState === 1) ws.send(new Uint8Array([0xe0, 0])); ws.close(); } catch { /* gone */ } } };
   try { ws = new WebSocket(url, ['mqtt']); } catch { setTimeout(() => h.down && h.down(), 0); return c; }
   ws.binaryType = 'arraybuffer';
@@ -3653,12 +3653,35 @@ function mqClient(url, onMsg) {
   return c;
 }
 // one Duo link over a broker, shaped like the other connections (on/send/close)
+// One Duo link over a broker. Public brokers drop or throttle clients that publish lots of small packets, so nothing is
+// published straight away: ~15 times a second one packet goes out holding the newest position/boss/hold state (only the
+// latest of each counts) plus every other message, which is numbered and resent until the other side acknowledges it,
+// so boss spawns, hits and attack effects are never lost.
+const MQ_LIVE = new Set(['st', 'bs', 'hold']);
 function mqLink(cl, sendTopic, me) {
-  const h = {}; let last = performance.now(), shut = false, beat;
-  const L = { mq: true, on(k, f) { h[k] = f; }, send(o) { cl.pub(sendTopic, JSON.stringify({ k: 'd', id: me, m: o })); }, close() { if (shut) return; shut = true; clearInterval(beat); cl.pub(sendTopic, JSON.stringify({ k: 'bye', id: me })); setTimeout(() => cl.close(), 200); },
-    got(msg) { last = performance.now(); if (msg.k === 'd' && h.data) h.data(msg.m); else if (msg.k === 'bye' && !shut) { shut = true; clearInterval(beat); h.close && h.close(); } },
+  const h = {}; let last = performance.now(), shut = false, beat, seq = 0, got = 0, ackDue = false, lastOut = 0;
+  const live = new Map(), rel = [], early = new Map();
+  const flush = () => {
+    if (shut) return; const now = performance.now(), u = [...live.values()]; live.clear();
+    const r = []; for (const q of rel) if (!q.at || now - q.at > 300) { q.at = now; r.push([q.n, q.m]); if (r.length >= 60) break; }
+    if (!u.length && !r.length && !ackDue && now - lastOut < 2000) return;
+    ackDue = false; lastOut = now; cl.pub(sendTopic, JSON.stringify({ k: 'b', id: me, a: got, u, r }));
+  };
+  const L = { mq: true, dbg: () => ({ seq, got, rel: rel.length, early: early.size }), on(k, f) { h[k] = f; },
+    send(o) { if (shut) return; if (MQ_LIVE.has(o.t)) live.set(o.t + (o.i ?? ''), o); else rel.push({ n: ++seq, m: o, at: 0 }); },
+    close() { if (shut) return; flush(); shut = true; clearInterval(beat); cl.pub(sendTopic, JSON.stringify({ k: 'bye', id: me })); setTimeout(() => cl.close(), 200); },
+    got(msg) {
+      last = performance.now();
+      if (msg.k === 'bye') { if (!shut) { shut = true; clearInterval(beat); h.close && h.close(); } return; }
+      if (msg.k !== 'b') return;
+      while (rel.length && rel[0].n <= msg.a) rel.shift(); // they have these
+      if (msg.r && msg.r.length) { ackDue = true; for (const [n, m] of msg.r) if (n > got) early.set(n, m); while (early.has(got + 1)) { const m = early.get(got + 1); early.delete(++got); if (h.data) h.data(m); } }
+      if (msg.u && h.data) for (const m of msg.u) h.data(m);
+    },
     lost() { if (!shut) { shut = true; clearInterval(beat); h.close && h.close(); } } };
-  beat = setInterval(() => { cl.pub(sendTopic, JSON.stringify({ k: 'hb', id: me })); if (performance.now() - last > 12000) L.lost(); }, 2000);
+  // a tab that froze for a while (loading, alt-tab) should not count that time as silence from the partner
+  let tick = performance.now();
+  beat = setInterval(() => { const now = performance.now(); if (now - tick > 1000) last += now - tick; tick = now; flush(); if (now - last > 12000) L.lost(); }, 66);
   return L;
 }
 function mqHost() {
@@ -3745,7 +3768,8 @@ function duoMsg(m) {
   switch (m.t) {
     case 'hello': net.partner = String(m.name || 'Partner').slice(0, 16); renderDuo(); break;
     case 'start': duoBegin(); break;
-    case 'st': remote.tgt.set(m.x, m.y, m.z); remote.yaw = m.yw; remote.sw = m.sw; remote.hp = m.hp; remote.maxHp = m.mh; remote.down = !!m.dn; break;
+    case 'st': { const now = performance.now() / 1000, dt = now - (remote.rt || 0); if (remote.rt && dt > .02 && dt < 1) { remote.v = remote.v || new THREE.Vector3(); remote.v.set((m.x - remote.tgt.x) / dt, 0, (m.z - remote.tgt.z) / dt); if (remote.v.length() > 30) remote.v.setLength(30); } remote.rt = now; }
+      remote.tgt.set(m.x, m.y, m.z); remote.yaw = m.yw; remote.sw = m.sw; remote.hp = m.hp; remote.maxHp = m.mh; remote.down = !!m.dn; break;
     case 'bs': if (D && G.boss && G.boss.puppet && m.i === D.bossI) { const b = G.boss; b.tp.set(m.x, 0, m.z); b.tup = m.up; if (m.hp < b.hp || G.t - (b.lastHit || 0) > .6) b.hp = m.hp; b.maxHp = m.mh; } break;
     case 'ev': if (D && PRIM[m.k]) PRIM[m.k](m.d); break;
     case 'dmg': if (D && G.boss && !G.boss.dead && m.i === D.bossI) damage(G.boss, m.a, { strike: m.s, remote: true }); break;
@@ -3799,7 +3823,7 @@ function duoToLobby() { G.duo = null; $('pbar').style.display = 'none'; $('again
 function duoTick(real) {
   const D = G.duo; if (!D || !net.open) return;
   if (remote.mesh) {
-    remote.pos.lerp(remote.tgt, clamp(real * 12, 0, 1)); remote.mesh.position.copy(remote.pos); remote.mesh.rotation.y = remote.yaw;
+    { const age = Math.min(.2, performance.now() / 1000 - (remote.rt || 0)); v1.copy(remote.tgt); if (remote.v) v1.addScaledVector(remote.v, age); if (remote.pos.distanceTo(v1) > 8) remote.pos.copy(v1); else remote.pos.lerp(v1, clamp(real * 14, 0, 1)); } remote.mesh.position.copy(remote.pos); remote.mesh.rotation.y = remote.yaw;
     remote.mesh.rotation.z = lerp(remote.mesh.rotation.z, remote.down ? 1.4 : 0, clamp(real * 6, 0, 1));
     remote.blade.rotation.x = -.4 - remote.sw * 2.2; remote.tag.material.opacity = remote.down ? .5 : 1;
   }
@@ -5964,4 +5988,4 @@ if (WEB) { $('webl').style.display = ''; $('webl').textContent = `${keyName(bind
 requestAnimationFrame(frame);
 
 // Used by the automated play-through
-if (TEST) window.__AS = { saveRun, savedRun, resumeRun, showResume, THREE, renderer, scene, camera, post, render() { composer.render(.016); return $('c').toDataURL('image/jpeg', .9); }, api: { UPGRADES, jumpTo, heavyLanding, achieve, ACH, attackName, lowerQ: () => view.lowerQuality(), shockwave, slamFx, earn, buy, chapter, laserHit, startMove, orbs, orb, HARD, nova, fx, crescents, spawn, addTrauma, buildArena, advance, spawnBoss, roomClear, damage, hurt, ev, evCheck, renderEvent, openEvent, shopTab, applySkins, inv, frostG, jumpTo2: c => jumpTo(c, true), jumpTo3: c => jumpTo(c, 2), playEvent, net, remote, duoHost, duoJoin, duoBegin, DUO_BOSSES, get duo() { return G.duo; }, startSpeedrun, openSR, navPoint, ff2Move, lightPylon, caveIn, openPortal, playEvent2, ev2, ff2, get FF2() { return FF2; }, ev2Check, renderEvent2, openCase, renderShop, MELEE, RANGED, CASES, curM, curR, magOf, burning }, G, P, enemies, get strikes() { return strikes; }, get snap() { return snap; }, get holding() { return holding; }, step, keys, setMouse(l, r) { keys.Mouse0 = l; keys.Mouse2 = r; }, pick, newGame };
+if (TEST) window.__AS = { net, remote, saveRun, savedRun, resumeRun, showResume, THREE, renderer, scene, camera, post, render() { composer.render(.016); return $('c').toDataURL('image/jpeg', .9); }, api: { UPGRADES, jumpTo, heavyLanding, achieve, ACH, attackName, lowerQ: () => view.lowerQuality(), shockwave, slamFx, earn, buy, chapter, laserHit, startMove, orbs, orb, HARD, nova, fx, crescents, spawn, addTrauma, buildArena, advance, spawnBoss, roomClear, damage, hurt, ev, evCheck, renderEvent, openEvent, shopTab, applySkins, inv, frostG, jumpTo2: c => jumpTo(c, true), jumpTo3: c => jumpTo(c, 2), playEvent, net, remote, duoHost, duoJoin, duoBegin, DUO_BOSSES, get duo() { return G.duo; }, startSpeedrun, openSR, navPoint, ff2Move, lightPylon, caveIn, openPortal, playEvent2, ev2, ff2, get FF2() { return FF2; }, ev2Check, renderEvent2, openCase, renderShop, MELEE, RANGED, CASES, curM, curR, magOf, burning }, G, P, enemies, get strikes() { return strikes; }, get snap() { return snap; }, get holding() { return holding; }, step, keys, setMouse(l, r) { keys.Mouse0 = l; keys.Mouse2 = r; }, pick, newGame };
