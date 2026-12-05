@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createView, ACTS, ARENA, MAIN_ACTS as MAIN } from './render.js';
 import { createFx } from './fx.js';
 import { audio } from './audio.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const $ = id => document.getElementById(id);
 const rnd = (a = 1, b) => b === undefined ? Math.random() * a : a + Math.random() * (b - a);
@@ -4954,23 +4955,6 @@ const nightMat = () => new THREE.ShaderMaterial({
     float neb=.5+.5*sin(vP.y*1.3+vP.x*.7+uT*.2);vec3 c=mix(vec3(.01,.012,.04),vec3(.06,.03,.14),neb*.6)+vec3(1.,.95,.85)*s*tw*1.6;
     float f=pow(1.-abs(dot(normalize(vN),vV)),3.);c+=vec3(.15,.2,.45)*f;c=mix(c,vec3(1.1),uF);gl_FragColor=vec4(c,1.);}`,
 });
-function buildLightless(parts, core, o, isEcho) {
-  const B = new THREE.Group(); o.add(B); parts.lb = B;
-  const dm = darkMat, add = (g, s, p, base = true) => { const m = new THREE.Mesh(g, dm); m.scale.set(...s); m.position.set(...p); if (base) m.userData.base = dm; B.add(m); return m; };
-  add(GEO.octa, [.95, 3.3, .65], [0, 6.2, 0]); add(GEO.octa, [.6, .95, .55], [0, 9.6, .1]); add(GEO.spike, [1.4, 2.4, 1.1], [0, 4.2, 0]);
-  parts.eyes = []; for (const sd of [-1, 1]) { const e = new THREE.Mesh(GEO.ico, new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 3, 3.2), fog: false })); e.scale.setScalar(.12); e.position.set(sd * .2, 9.7, .55); B.add(e); parts.eyes.push(e); }
-  parts.legs = [-1, 1].map(sd => add(GEO.box, [.22, 4.6, .22], [sd * .4, 2.3, 0]));
-  parts.arms = [-1, 1].map(sd => {
-    const sh = new THREE.Group(); sh.position.set(sd * 1.05, 8.1, 0); B.add(sh);
-    const up = new THREE.Mesh(GEO.box, dm); up.userData.base = dm; up.scale.set(.18, 3.4, .18); up.position.y = -1.7; sh.add(up);
-    const el = new THREE.Group(); el.position.y = -3.4; sh.add(el);
-    const fo = new THREE.Mesh(GEO.box, dm); fo.userData.base = dm; fo.scale.set(.14, 3.8, .14); fo.position.y = -1.9; el.add(fo);
-    const hand = new THREE.Group(); hand.position.y = -3.8; el.add(hand);
-    for (let i = 0; i < 3; i++) { const f = new THREE.Mesh(GEO.spike, dm); f.userData.base = dm; f.scale.set(.07, 1.1, .07); f.rotation.set(Math.PI + (i - 1) * .25, 0, (i - 1) * .2); f.position.y = -.4; hand.add(f); }
-    sh.rotation.z = sd * .12; return { sh, el, hand, sd };
-  });
-  if (!isEcho) { parts.halo = new THREE.Mesh(DISC_G, glowDisc(new THREE.Color(.5, .6, .9), .0)); parts.halo.rotation.x = -Math.PI / 2; parts.halo.position.y = .03; parts.halo.scale.setScalar(4); parts.halo.userData.skip = true; o.add(parts.halo); }
-}
 function lightlessPose(e, dt) {
   const p = e.parts, w = e.swing || 0, walk = e.v.length() > .5;
   e.walkT = (e.walkT || 0) + dt * (walk ? 3.2 : .6);
@@ -5058,17 +5042,121 @@ function clearHoles() { HOLES.forEach(h => scene.remove(h.g)); HOLES.length = 0;
 // open water is a wall: nothing on foot can walk into a hole
 function pushHoles(p, pad) { if (p.y > 1.2) return; for (const h of HOLES) { const ax = p.x - h.x, az = p.z - h.z, d = Math.hypot(ax, az), m = h.r * clamp(h.t / 3, .15, 1) + pad; if (d < m) { const n = d > .01 ? 1 / d : 0; p.x = h.x + (n ? ax * n : 1) * m; p.z = h.z + (n ? az * n : 0) * m; } } }
 
+// --- detailed boss models: many parts merged into a few meshes so they stay cheap to draw ---
+function merger() {
+  const L = [], M4 = new THREE.Matrix4(), Q4 = new THREE.Quaternion(), E4 = new THREE.Euler();
+  const norm = g => { let q = g.index ? g.toNonIndexed() : g.clone(); for (const k of Object.keys(q.attributes)) if (k !== 'position' && k !== 'normal') q.deleteAttribute(k); if (!q.attributes.normal) q.computeVertexNormals(); return q; };
+  return {
+    add(g, p = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1], q) { M4.compose(V3(...p), q || Q4.setFromEuler(E4.set(...r)), V3(...(Array.isArray(s) ? s : [s, s, s]))); L.push(norm(g).applyMatrix4(M4)); return this; },
+    build() { const g = mergeGeometries(L); L.forEach(x => x.dispose()); return g; },
+  };
+}
+// a tube that tapers from r0 to r1 along its path
+function taperTube(pts, r0, r1, seg = 24, rad = 5) {
+  const c = new THREE.CatmullRomCurve3(pts), g = new THREE.TubeGeometry(c, seg, r0, rad, false), p = g.attributes.position, ctr = new THREE.Vector3(), q = new THREE.Vector3();
+  for (let i = 0; i <= seg; i++) { c.getPointAt(i / seg, ctr); const k = lerp(1, r1 / r0, i / seg); for (let j = 0; j <= rad; j++) { const idx = i * (rad + 1) + j; q.fromBufferAttribute(p, idx).sub(ctr).multiplyScalar(k).add(ctr); p.setXYZ(idx, q.x, q.y, q.z); } }
+  g.computeVertexNormals(); return g;
+}
+const shapeGeo = (pts, depth, bev = 0) => { const s = new THREE.Shape(); pts.forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y))); const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: bev > 0, bevelThickness: bev, bevelSize: bev, bevelSegments: 1, curveSegments: 6 }); g.translate(0, 0, -depth / 2); return g; };
+const RIMG = new THREE.MeshBasicMaterial({ color: new THREE.Color(.75, .9, 1.6), fog: false });
+// LIGHTLESS: a tall shadow in a tattered cloak, a long skull mask crowned with thin horns, ribs cracked with cold light, and long-fingered hands
+function buildLightless(parts, core, o, isEcho) {
+  const B = new THREE.Group(); o.add(B); parts.lb = B;
+  const dm = darkMat, add = (g, m = dm, base = true) => { const x = new THREE.Mesh(g, m); if (base && m === dm) x.userData.base = dm; B.add(x); return x; };
+  // torso, ribs, spine
+  const T = merger();
+  T.add(new THREE.OctahedronGeometry(1, 0), [0, 6.6, 0], [0, 0, 0], [.85, 2.6, .55]).add(new THREE.OctahedronGeometry(1, 0), [0, 8.4, -.05], [0, 0, 0], [1.25, .9, .6]);
+  for (let i = 0; i < 5; i++) { const y = 8.2 - i * .42, w = 1 - i * .12; for (const sd of [-1, 1]) T.add(taperTube([V3(0, y, .45), V3(sd * .55 * w, y + .05, .5), V3(sd * .9 * w, y - .2, .1), V3(sd * .7 * w, y - .45, -.4)], .07, .03, 12, 4)); }
+  for (let i = 0; i < 9; i++) T.add(new THREE.ConeGeometry(.12, .7 - i * .03, 4), [0, 9 - i * .55, -.55], [-.9, 0, 0]);
+  for (const sd of [-1, 1]) T.add(new THREE.ConeGeometry(.35, 1.6, 5), [sd * 1.15, 8.75, 0], [0, 0, -sd * 1.1]);
+  add(flat(T.build()));
+  // cold cracks of light through the chest
+  const C = merger(); [[[0, 8.6, .52], [.2, 8, .55], [.05, 7.3, .52], [.25, 6.6, .45]], [[-.1, 8.3, .53], [-.35, 7.7, .5], [-.2, 7, .48]], [[.15, 7.6, .54], [.45, 7.3, .45]]].forEach(c => C.add(taperTube(c.map(p => V3(...p)), .03, .012, 10, 3)));
+  add(C.build(), RIMG);
+  // the cloak: tattered strips hanging from the shoulders
+  const R = merger();
+  for (let i = 0; i < 16; i++) { const a = Math.PI * .1 + i / 15 * Math.PI * .8 + Math.PI, L = rnd(4.6, 6.4), w = rnd(.22, .34); const pts = [[-w, 0], [w, 0], [w * .8, -L * .45], [w * 1.05, -L * .7], [w * .35, -L], [0, -L * .82], [-w * .5, -L * .95], [-w * .9, -L * .6]];
+    R.add(shapeGeo(pts, .04), [Math.sin(a) * 1.05, 8.7, Math.cos(a) * .62], [-.12 + rnd(-.06, .06), a, Math.sin(a) * .06]); }
+  for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2, L = rnd(2.2, 3.2), w = .26; R.add(shapeGeo([[-w, 0], [w, 0], [w * .6, -L * .7], [0, -L], [-w * .7, -L * .75]], .04), [Math.sin(a) * .8, 5.4, Math.cos(a) * .5], [.15, a, 0]); }
+  add(flat(R.build()));
+  // the mask: a long skull face with hollow eyes and a crown of thin curving horns
+  const H = merger();
+  H.add(shapeGeo([[-.42, .5], [.42, .5], [.5, .1], [.36, -.5], [.16, -1.1], [0, -1.25], [-.16, -1.1], [-.36, -.5], [-.5, .1]], .3, .05), [0, 10.1, .28]);
+  H.add(new THREE.IcosahedronGeometry(.62, 1), [0, 10.3, -.1], [0, 0, 0], [1, 1.15, 1]);
+  for (let i = 0; i < 7; i++) { const a = (i - 3) * .32, h = 1.4 + (3 - Math.abs(i - 3)) * .45; H.add(taperTube([V3(Math.sin(a) * .45, 10.7, -.1), V3(Math.sin(a) * .8, 10.7 + h * .5, -.3), V3(Math.sin(a) * 1.05, 10.7 + h, -.75)], .09, .012, 14, 4)); }
+  for (const sd of [-1, 1]) H.add(taperTube([V3(sd * .5, 10.4, 0), V3(sd * 1.3, 10.9, -.3), V3(sd * 1.6, 11.7, -.8), V3(sd * 1.4, 12.3, -1.1)], .14, .015, 16, 5));
+  add(flat(H.build()));
+  const sockets = merger(); for (const sd of [-1, 1]) sockets.add(new THREE.CircleGeometry(.16, 10), [sd * .2, 10.12, .45], [0, 0, sd * .5], [1, .6, 1]); add(sockets.build(), new THREE.MeshBasicMaterial({ color: 0x000000 }), false);
+  parts.eyes = []; for (const sd of [-1, 1]) { const e = new THREE.Mesh(GEO.ico, new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 3, 3.2), fog: false })); e.scale.set(.11, .07, .07); e.position.set(sd * .2, 10.12, .5); B.add(e); parts.eyes.push(e); }
+  // legs: thin, spurred at the knee
+  parts.legs = [-1, 1].map(sd => { const L = merger(); L.add(new THREE.OctahedronGeometry(1, 0), [0, -1.2, 0], [0, 0, 0], [.2, 1.3, .2]).add(new THREE.OctahedronGeometry(1, 0), [0, -3.4, .05], [0, 0, 0], [.14, 1.3, .14]).add(new THREE.ConeGeometry(.1, .7, 4), [0, -2.3, .25], [1.2, 0, 0]).add(new THREE.ConeGeometry(.2, .6, 4), [0, -4.6, .2], [1.4, 0, 0]);
+    const m = new THREE.Mesh(flat(L.build()), dm); m.userData.base = dm; m.position.set(sd * .38, 4.7, 0); B.add(m); return m; });
+  // arms: long, banded with dark rings, hands of five long curved claws
+  parts.arms = [-1, 1].map(sd => {
+    const sh = new THREE.Group(); sh.position.set(sd * 1.15, 8.6, 0); B.add(sh);
+    const U = merger(); U.add(new THREE.OctahedronGeometry(1, 0), [0, -1.8, 0], [0, 0, 0], [.17, 1.85, .17]); for (let i = 0; i < 3; i++) U.add(new THREE.TorusGeometry(.17, .04, 4, 8), [0, -.9 - i * .8, 0], [Math.PI / 2, 0, 0]);
+    const up = new THREE.Mesh(flat(U.build()), dm); up.userData.base = dm; sh.add(up);
+    const el = new THREE.Group(); el.position.y = -3.6; sh.add(el);
+    const F = merger(); F.add(new THREE.OctahedronGeometry(1, 0), [0, -1.9, 0], [0, 0, 0], [.13, 2, .13]); F.add(new THREE.ConeGeometry(.09, .8, 4), [0, .1, -.2], [-2.4, 0, 0]);
+    for (let i = 0; i < 4; i++) F.add(taperTube([V3(.1, -.6 - i * .7, 0), V3(-.12, -.9 - i * .7, .08), V3(.1, -1.2 - i * .7, 0)], .035, .02, 8, 3));
+    const fo = new THREE.Mesh(flat(F.build()), dm); fo.userData.base = dm; el.add(fo);
+    const hand = new THREE.Group(); hand.position.y = -3.9; el.add(hand);
+    const Hm = merger(); Hm.add(new THREE.OctahedronGeometry(1, 0), [0, -.15, 0], [0, 0, 0], [.22, .3, .1]);
+    for (let i = 0; i < 5; i++) { const a = (i - 2) * .28; Hm.add(taperTube([V3(Math.sin(a) * .15, -.25, 0), V3(Math.sin(a) * .35, -.9, .15), V3(Math.sin(a) * .4, -1.6, .45), V3(Math.sin(a) * .3, -2, .8)], .05, .008, 14, 4)); }
+    const hm = new THREE.Mesh(flat(Hm.build()), dm); hm.userData.base = dm; hand.add(hm);
+    sh.rotation.z = sd * .12; return { sh, el, hand, sd };
+  });
+  if (!isEcho) { parts.halo = new THREE.Mesh(DISC_G, glowDisc(new THREE.Color(.5, .6, .9), .0)); parts.halo.rotation.x = -Math.PI / 2; parts.halo.position.y = .03; parts.halo.scale.setScalar(4); parts.halo.userData.skip = true; o.add(parts.halo); }
+}
+// THE LONG NIGHT: a colossal robed figure woven from the night sky — folded robe hemmed in silver with a constellation stitched on it,
+// crescent pauldrons, flared sleeves, a hood with a void for a face, a sunburst crown of stars and starlit hands
 function buildNight(parts, core, o) {
-  // a giant robed figure made of night sky, with a crown of dim stars
   const B = new THREE.Group(); o.add(B); B.scale.setScalar(1.55); parts.nb = B; const nm = nightMat(); parts.nm = nm;
-  const robe = new THREE.Mesh(new THREE.ConeGeometry(4.6, 12, 9, 1, true), nm); robe.position.y = 6; robe.userData.base = nm; B.add(robe);
-  const chest = new THREE.Mesh(GEO.octa, nm); chest.userData.base = nm; chest.scale.set(2.2, 3, 1.8); chest.position.y = 11; B.add(chest);
-  const hood = new THREE.Mesh(new THREE.ConeGeometry(1.8, 3.6, 8), nm); hood.userData.base = nm; hood.position.y = 14.2; B.add(hood);
-  const face = new THREE.Mesh(GEO.ico, new THREE.MeshBasicMaterial({ color: 0x000000 })); face.scale.set(1.05, 1.3, .6); face.position.set(0, 13.6, .9); B.add(face);
-  for (const sd of [-1, 1]) { const ey = new THREE.Mesh(GEO.octa, core); ey.scale.set(.12, .06, .06); ey.position.set(sd * .38, 13.8, 1.45); B.add(ey); }
-  parts.crown = new THREE.Group(); parts.crown.position.y = 16.4; B.add(parts.crown); parts.stars = [];
-  for (let i = 0; i < 7; i++) { const t = i / 7 * 6.283, m = new THREE.Mesh(GEO.octa, new THREE.MeshBasicMaterial({ color: STARC.clone().multiplyScalar(.25) })); m.scale.set(.28, .55, .28); m.position.set(Math.cos(t) * 1.5, Math.sin(i * 2.1) * .2, Math.sin(t) * 1.5); parts.crown.add(m); parts.stars.push(m); }
-  parts.hands = [-1, 1].map(sd => { const h = new THREE.Group(); h.position.set(sd * 5.2, 8, 1.4); B.add(h); const m = new THREE.Mesh(GEO.octa, nm); m.userData.base = nm; m.scale.set(.9, 1.5, .6); h.add(m); const gl = new THREE.Mesh(GEO.ico, new THREE.MeshBasicMaterial({ color: GOLDC.clone().multiplyScalar(.05) })); gl.scale.setScalar(.6); h.add(gl); h.userData.gl = gl; return h; });
+  const silver = new THREE.MeshStandardMaterial({ color: 0xc8d0ff, metalness: 1, roughness: .18, emissive: 0x1a2050, envMapIntensity: 2 });
+  const starM = new THREE.MeshBasicMaterial({ color: STARC.clone().multiplyScalar(.9), fog: false }), lineM = new THREE.MeshBasicMaterial({ color: new THREE.Color(.5, .55, 1.1), fog: false });
+  const nmesh = (g, m = nm) => { const x = new THREE.Mesh(g, m); if (m === nm) x.userData.base = nm; B.add(x); return x; };
+  // robe: a flared bell with deep folds and a wavy hem
+  const robeG = new THREE.CylinderGeometry(1.7, 4.9, 12, 48, 12, true), rp = robeG.attributes.position;
+  for (let i = 0; i < rp.count; i++) { const x = rp.getX(i), y = rp.getY(i), z = rp.getZ(i), a = Math.atan2(z, x), r = Math.hypot(x, z), t = (6 - y) / 12, fold = 1 + .08 * Math.sin(a * 9) * t + .04 * Math.sin(a * 17 + 1) * t, hem = y < -5.5 ? Math.sin(a * 9) * .35 : 0; rp.setXYZ(i, Math.cos(a) * r * fold, y + hem, Math.sin(a) * r * fold); }
+  robeG.computeVertexNormals(); const robe = nmesh(robeG); robe.position.y = 6;
+  const hemPts = []; for (let i = 0; i <= 96; i++) { const a = i / 96 * 6.283, r = 4.9 * (1 + .08 * Math.sin(a * 9) + .04 * Math.sin(a * 17 + 1)); hemPts.push(V3(Math.cos(a) * r, .1 + Math.sin(a * 9) * .35, Math.sin(a) * r)); }
+  const Tr = merger(); Tr.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(hemPts, true), 192, .09, 5, true)); Tr.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(hemPts.map(p => V3(p.x * .97, p.y + .45, p.z * .97)), true), 192, .04, 4, true));
+  // a sash of silver down the front with filigree, and a belt of crescents
+  for (const sd of [-1, 1]) Tr.add(taperTube([V3(sd * .45, 11, 1.75), V3(sd * .9, 7, 3.1), V3(sd * 1.3, 2, 4.4), V3(sd * 1.5, .3, 4.85)], .07, .05, 30, 4));
+  for (let i = 0; i < 10; i++) { const a = i / 10 * 6.283; Tr.add(shapeGeo(cresPts(.42, .14, 1.2), .08, .02), [Math.cos(a) * 2.05, 9.2, Math.sin(a) * 2.05], [0, -a + Math.PI / 2, Math.PI / 2]); }
+  nmesh(flat(Tr.build()), silver);
+  // a constellation stitched across the robe
+  const S = merger(), Ln = merger(), CON = [[-1.3, 3.2], [-.5, 4.6], [.6, 4.1], [1.4, 5.6], [.3, 6.8], [-.9, 7.6], [.5, 8.6]];
+  const onRobe = ([x, y]) => { const t = (12 - y) / 12, r = 1.7 + (4.9 - 1.7) * t; return V3(x, y, Math.sqrt(Math.max(.1, r * r - x * x)) * 1.03 + .05); };
+  CON.forEach((c, i) => S.add(new THREE.OctahedronGeometry(1, 0), onRobe(c).toArray(), [0, 0, 0], i % 2 ? [.1, .16, .1] : [.16, .26, .16]));
+  for (let i = 0; i < CON.length - 1; i++) Ln.add(new THREE.TubeGeometry(new THREE.LineCurve3(onRobe(CON[i]), onRobe(CON[i + 1])), 2, .025, 3, false));
+  for (let i = 0; i < 40; i++) { const a = rnd(6.283), y = rnd(1, 10), t = (12 - y) / 12, r = (1.7 + 3.2 * t) * 1.02; S.add(new THREE.OctahedronGeometry(1, 0), [Math.cos(a) * r, y, Math.sin(a) * r], [0, 0, 0], .05 + Math.random() * .04); }
+  nmesh(S.build(), starM); nmesh(Ln.build(), lineM);
+  // chest, pauldrons and flared sleeves
+  const Ch = merger(); Ch.add(new THREE.OctahedronGeometry(1, 1), [0, 11, 0], [0, 0, 0], [2.2, 2.6, 1.7]);
+  for (const sd of [-1, 1]) { const sl = new THREE.CylinderGeometry(.6, 1.5, 5, 18, 4, true); Ch.add(sl, [sd * 3.4, 9.2, .4], [0, 0, sd * .75]); }
+  nmesh(flat(Ch.build()));
+  const Pd = merger(); for (const sd of [-1, 1]) { for (let j = 0; j < 3; j++) Pd.add(shapeGeo(cresPts(1.4 - j * .25, .45, 1.2), .25, .05), [sd * (2.1 + j * .2), 12.1 - j * .45, 0], [Math.PI / 2, 0, sd > 0 ? 0 : Math.PI]); Pd.add(new THREE.TorusGeometry(1.5, .07, 5, 24, Math.PI * 1.3), [sd * 3.6, 7.6, .9], [0, 0, sd * .75 + Math.PI * .85]); }
+  nmesh(flat(Pd.build()), silver);
+  // hood with a void face, a circlet and two star eyes
+  const hoodG = new THREE.LatheGeometry([[1.6, 0], [1.9, .2], [2.1, 1.4], [1.8, 2.6], [1.1, 3.4], [.4, 3.9], [0, 4.1]].map(([x, y]) => new THREE.Vector2(x, y)), 18, .7, 6.283 - 1.4); const hood = nmesh(hoodG); hood.position.set(0, 12.4, -.25); hood.scale.set(1, 1, 1.1);
+  const face = new THREE.Mesh(GEO.ico, new THREE.MeshBasicMaterial({ color: 0x000000 })); face.scale.set(1.15, 1.45, .7); face.position.set(0, 13.7, 1.15); B.add(face);
+  const Ci = merger(); Ci.add(new THREE.TorusGeometry(1.35, .08, 5, 28, Math.PI * 1.25), [0, 13.8, 1.0], [0, 0, -Math.PI * .125]); Ci.add(new THREE.OctahedronGeometry(1, 0), [0, 15.1, 1.55], [0, 0, 0], [.18, .32, .1]); nmesh(Ci.build(), silver);
+  for (const sd of [-1, 1]) { const ey = new THREE.Mesh(GEO.octa, core); ey.scale.set(.14, .07, .07); ey.position.set(sd * .4, 13.8, 1.75); B.add(ey); }
+  // the crown: a sunburst ring behind the head, its seven stars (they light up), long rays
+  parts.crown = new THREE.Group(); parts.crown.position.y = 17; parts.crown.scale.setScalar(1.5); B.add(parts.crown); parts.stars = [];
+  const Rc = merger(); Rc.add(new THREE.TorusGeometry(1.6, .06, 5, 40)); Rc.add(new THREE.TorusGeometry(2.1, .035, 4, 48));
+  for (let i = 0; i < 21; i++) { const a = i / 21 * 6.283, L = i % 3 ? .9 : 1.7; Rc.add(new THREE.ConeGeometry(.07, L, 4), [Math.cos(a) * (1.6 + L / 2), Math.sin(a) * (1.6 + L / 2), 0], [0, 0, a - Math.PI / 2]); }
+  const ringM = new THREE.Mesh(Rc.build(), silver); ringM.rotation.x = Math.PI / 2; parts.crown.add(ringM);
+  for (let i = 0; i < 7; i++) { const t = i / 7 * 6.283, m = new THREE.Mesh(SPARKG, new THREE.MeshBasicMaterial({ color: STARC.clone().multiplyScalar(.25) })); m.scale.set(.2, .7, .2); m.position.set(Math.cos(t) * 1.6, .25 + Math.sin(i * 2.1) * .15, Math.sin(t) * 1.6); const m2 = new THREE.Mesh(SPARKG, m.material); m2.scale.set(.5, .2, .2); m.add(m2); m2.scale.set(2.5, .3, 1); parts.crown.add(m); parts.stars.push(m); }
+  // hands: slender gauntlets with long fingers, each cradling a star
+  parts.hands = [-1, 1].map(sd => { const h = new THREE.Group(); h.position.set(sd * 5.2, 8, 1.4); B.add(h);
+    const Hg = merger(); Hg.add(new THREE.OctahedronGeometry(1, 0), [0, .2, 0], [0, 0, 0], [.75, 1, .45]);
+    for (let i = 0; i < 4; i++) { const x = (i - 1.5) * .32; Hg.add(taperTube([V3(x, -.5, .1), V3(x * 1.2, -1.3, .5), V3(x * 1.1, -1.8, 1.1)], .12, .04, 10, 4)); }
+    Hg.add(taperTube([V3(-sd * .6, -.2, .2), V3(-sd * 1, -.6, .8), V3(-sd * .8, -.8, 1.3)], .13, .05, 10, 4));
+    const m = new THREE.Mesh(flat(Hg.build()), nm); m.userData.base = nm; h.add(m);
+    const cuff = new THREE.Mesh(new THREE.TorusGeometry(.6, .1, 5, 16), silver); cuff.rotation.x = Math.PI / 2; cuff.position.y = 1; h.add(cuff);
+    const gl = new THREE.Mesh(GEO.ico, new THREE.MeshBasicMaterial({ color: GOLDC.clone().multiplyScalar(.05) })); gl.scale.setScalar(.32); gl.position.set(0, -1.1, 1.3); h.add(gl); h.userData.gl = gl; return h; });
 }
 function ff2SpawnBoss(B, e) {
   const k = B.ev2; e.ev2 = k; e.speed = 3.2;
