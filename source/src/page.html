@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="as-ver" content="2.11.0">
+<meta name="as-ver" content="2.11.1">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AFTERSHOCK</title>
 <style>
@@ -212,6 +212,7 @@ input[type=range]{accent-color:#bfeaff;width:200px}
 .cbox b{font-size:13px;letter-spacing:.3em;font-weight:800;color:#fff;text-shadow:0 0 10px var(--ct)}
 @keyframes cbob{50%{transform:translateY(-4px) rotate(-1.5deg)}}
 .casei h4{font-size:20px;font-weight:700;letter-spacing:.06em;margin:0 0 4px}.casei p{font-size:12px;color:#a7b5c4;margin:0 0 10px;line-height:1.4}
+#app.debt::after{content:'TIME DEBT';position:fixed;left:50%;top:14%;transform:translateX(-50%);font-size:11px;letter-spacing:.4em;font-weight:700;color:#ff6a8a;text-shadow:0 0 12px #ff3a6a;pointer-events:none;animation:dbt .5s ease-in-out infinite alternate;z-index:5}@keyframes dbt{to{opacity:.45}}
 .apmain{display:grid;grid-template-columns:84px 1fr auto;gap:16px;align-items:center;padding:16px 18px;border:1px solid color-mix(in srgb,var(--rc) 55%,transparent);border-left:4px solid var(--rc);background:linear-gradient(120deg,color-mix(in srgb,var(--rc) 16%,rgba(10,16,26,.92)),rgba(10,16,26,.92));text-align:left;transition:border-color .08s,background .08s}
 .apic{width:84px;height:84px;display:grid;place-items:center;border:1px solid rgba(255,255,255,.14);background:radial-gradient(circle,color-mix(in srgb,var(--rc) 35%,transparent),transparent 70%)}.apic .ic{width:70px;height:70px;max-width:70px;max-height:70px}
 .apinfo small{font-size:9.5px;letter-spacing:.18em;color:var(--dim);font-weight:600}.apinfo h4{font-size:24px;font-weight:700;margin:2px 0 6px;letter-spacing:.03em}.apinfo p{margin:6px 0 0;font-size:12.5px;color:#c8d4e0;line-height:1.4}.apinfo p.apbad{color:#ff7a8a}
@@ -402,7 +403,7 @@ input[type=range]{accent-color:#bfeaff;width:200px}
   <button id="logout" class="opt" style="margin-top:6px">SIGN OUT</button>
   <div id="anns" style="display:none"></div>
   <div id="best"></div>
-  <div id="ver">v2.11.0</div>
+  <div id="ver">v2.11.1</div>
 </div>
 <div id="how" class="screen dim">
   <h2>HOW TO PLAY</h2>

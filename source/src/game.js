@@ -1068,6 +1068,7 @@ function startHold() {
 }
 function releaseHold() {
   holding = false; $('app').classList.remove('holding');
+  if (apHas('paradox') && !G.duo) { G.debt = 4; $('app').classList.add('debt'); }
   fx.thawArcs(); fx.thawTracers();
   P.uses++; P.useT = 4;
   if (P.uses >= P.S.holdUses) { P.uses = 0; P.useT = 0; P.qCd = P.S.qCd; } else P.qCd = .35;
@@ -1673,7 +1674,7 @@ function hurt(d, src) {
   if (P.inv > 0 || snap || G.mode !== 'play') return false;
   if (P.dashT > 0) { return false; }
   G.roomHit = true; if (G.boss) G.bossHit = true;
-  P.hp -= (apHas('paradox') ? 1.4 : 1) * d * (G.duo ? .85 : 1 + (chapter() - 1) * (G.event ? .022 : .018)) * P.S.armor; P.inv = .5; hurtFlash = 1; addTrauma(.55); style = Math.max(0, style - 22); audio.hurt();
+  P.hp -= d * (G.duo ? .85 : 1 + (chapter() - 1) * (G.event ? .022 : .018)) * P.S.armor; P.inv = .5; hurtFlash = 1; addTrauma(.55); style = Math.max(0, style - 22); audio.hurt();
   if (src) { const a = Math.atan2(src.x - P.pos.x, src.z - P.pos.z) - P.yaw; showDir(a); }
   if (P.hp <= 0) { P.hp = 0; die(); }
   return true;
@@ -2723,8 +2724,8 @@ const APPR = {
   godly: { n: 'Godly', r: 'l', d: 1.22, s: 1.15, t: '+22% damage, +15% attack speed' },
   stormcaller: { n: 'Stormcaller', r: 'l', t: 'Every 6th hit calls lightning down on the target for 3× damage' },
   shattering: { n: 'Shattering', r: 'l', d: 1.08, t: '+8% damage. Kills explode and hit everything within 6 m for 60% of the killing blow' },
-  paradox: { n: 'Paradox', r: 'm', t: 'Every hit lands a second time half a second later, at full damage', bad: 'You take 40% more damage' },
-  lastbreath: { n: 'Last Breath', r: 'm', t: 'The lower your health, the harder you hit: up to 4× damage near 1 HP', bad: 'Your health slowly drains during fights (never below 1)' },
+  paradox: { n: 'Paradox', r: 'm', t: 'Every hit lands a second time half a second later, at full damage', bad: 'Time Debt: after every Hold, the world runs 35% faster for 4 seconds' },
+  lastbreath: { n: 'Last Breath', r: 'm', t: 'The lower your health, the harder you hit: up to 4× damage near 1 HP', bad: 'Your health can never go above half' },
 };
 const APPR_W = { c: 55, r: 30, e: 12, l: 2.9, m: .1 }, APPR_COST = 50;
 const apprW = id => APPR_W[APPR[id].r] / Object.values(APPR).filter(a => a.r === APPR[id].r).length;
@@ -3220,7 +3221,7 @@ function updatePlayer(dtP, real) {
   if (P.dashN > S.dashes) P.dashN = S.dashes;
   if (P.dashN < S.dashes) { P.dashCd -= real; if (P.dashCd <= 0) { P.dashN++; P.dashCd = P.dashN < S.dashes ? S.dashCd : 0; } } else P.dashCd = 0;
   for (let i = 0; i < 3; i++) { const d = $('d' + i); d.style.display = i < S.dashes ? '' : 'none'; d.classList.toggle('f', i < P.dashN); }
-  if (apHas('lastbreath') && G.mode === 'play' && !P.down && P.hp > 1 && enemies.some(o => !o.dead && o.spawn <= 0)) P.hp = Math.max(1, P.hp - 1.5 * real);
+  if (apHas('lastbreath') && P.hp > P.S.maxHp * .5) P.hp = P.S.maxHp * .5;
   if (P.reload > 0) { P.reload -= real; if (P.reload <= 0) { P.ammo = magOf(); audio.reload(); } }
   else if (P.ammo <= 0 && !['flame', 'ice', 'chakram'].includes(curR())) { P.reload = reloadOf(); }
   P.bloom = Math.max(0, (P.bloom || 0) - real * (act('shoot') ? .01 : .08));
@@ -3511,6 +3512,7 @@ function step(real) {
   if (afterSnap > 0) { afterSnap -= real; target = Math.min(target, afterSnap > .25 ? .1 : .5); }
   if (killSlow > 0) { killSlow -= real; target = Math.min(target, killSlow > .6 ? .16 : .4); }
   if (hitstop > 0) { hitstop -= real; target = Math.min(target, .05); }
+  if (G.debt > 0) { if (!holding) { G.debt -= real; target *= 1.35; } if (G.debt <= 0 || G.mode !== 'play') { G.debt = 0; $('app').classList.remove('debt'); } }
   if (G.mode === 'dead') target = .1;
   worldScale = target < worldScale ? target : lerp(worldScale, target, clamp(real * 9, 0, 1));
   const dtW = playing ? real * worldScale : (G.mode === 'menu' ? real * .5 : 0);
